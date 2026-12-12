@@ -1,4 +1,10 @@
-import {createHmac,timingSafeEqual} from 'node:crypto';
+import {createHash,createHmac,randomBytes,timingSafeEqual} from 'node:crypto';
+
+// Match the origin a browser sends, including lowercase DNS names.
+export function publicOrigin(domain) {
+  if (!/^[\w.-]+$/.test(domain ?? '')) throw new Error('Expected DOMAIN without scheme, port or path');
+  return new URL('https://'+domain).origin;
+}
 
 // https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app
 // One signed launch can issue one short-lived, in-memory form session.
@@ -40,4 +46,38 @@ export function miniButtons(origin,rows) {
     if (action!=='add' && !slot) return button;
     return {text:button.text,web_app:{url:miniURL(origin,slot)}};
   }));
+}
+
+// An authenticated Mini App session grants one operation on one profile.
+// Only the digest lives in memory. A new launch invalidates the previous form.
+export function links(now=Date.now) {
+  const byUser=new Map(), byDigest=new Map();
+  const hash=s=>createHash('sha256').update(s).digest('hex');
+  function revoke(id) {
+    byDigest.delete(byUser.get(id));
+    byUser.delete(id);
+  }
+  function peek(code) {
+    if (typeof code!=='string' || !/^[a-f0-9]{64}$/.test(code)) return;
+    const link=byDigest.get(hash(code));
+    if (link && link.until<=now()) {revoke(link.id);return;}
+    return link;
+  }
+  return {
+    issue(id,action={mode:'add'}) {
+      for (const link of byDigest.values()) if (link.until<=now()) revoke(link.id);
+      revoke(id);
+      const code=randomBytes(32).toString('hex');
+      const digest=hash(code);
+      byUser.set(id,digest);
+      byDigest.set(digest,{id,action,until:now()+600000});
+      return code;
+    },
+    revoke,peek,
+    consume(code) {
+      const link=peek(code);
+      if (link) revoke(link.id);
+      return link;
+    }
+  };
 }

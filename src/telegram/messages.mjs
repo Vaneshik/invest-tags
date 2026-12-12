@@ -1,4 +1,4 @@
-import {DAY,day} from './invest.mjs';
+import {DAY,day} from '../portfolio/returns.mjs';
 
 const moscow={timeZone:'Europe/Moscow'};
 const date=t=>new Date(t).toLocaleDateString('ru-RU',moscow);

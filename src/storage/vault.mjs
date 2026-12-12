@@ -1,6 +1,6 @@
 import {DatabaseSync} from 'node:sqlite';
 import {chmodSync} from 'node:fs';
-import {randomBytes,createCipheriv,createDecipheriv,hkdfSync,createHash} from 'node:crypto';
+import {randomBytes,createCipheriv,createDecipheriv,hkdfSync} from 'node:crypto';
 
 export function readKey(text) {
   if (!/^[\da-f]{64}$/i.test(text.trim())) throw new Error('Expected 32-byte hex key');
@@ -144,40 +144,6 @@ export function vault(path,key,chat) {
       keys.secret.fill(0);
       keys.profile.fill(0);
       keys=target;
-    }
-  };
-}
-
-// An authenticated Mini App session grants one operation on one profile.
-// Only the digest lives in memory. A new launch invalidates the previous form.
-export function links(now=Date.now) {
-  const byUser=new Map(), byDigest=new Map();
-  const hash=s=>createHash('sha256').update(s).digest('hex');
-  function revoke(id) {
-    byDigest.delete(byUser.get(id));
-    byUser.delete(id);
-  }
-  function peek(code) {
-    if (typeof code!=='string' || !/^[a-f0-9]{64}$/.test(code)) return;
-    const link=byDigest.get(hash(code));
-    if (link && link.until<=now()) {revoke(link.id);return;}
-    return link;
-  }
-  return {
-    issue(id,action={mode:'add'}) {
-      for (const link of byDigest.values()) if (link.until<=now()) revoke(link.id);
-      revoke(id);
-      const code=randomBytes(32).toString('hex');
-      const digest=hash(code);
-      byUser.set(id,digest);
-      byDigest.set(digest,{id,action,until:now()+600000});
-      return code;
-    },
-    revoke,peek,
-    consume(code) {
-      const link=peek(code);
-      if (link) revoke(link.id);
-      return link;
     }
   };
 }

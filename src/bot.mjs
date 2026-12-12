@@ -1,13 +1,13 @@
 import {readFileSync,chmodSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
-import {createApp,left} from './app.mjs';
-import {registerMenu} from './menu.mjs';
-import {vault,links,readKey} from './vault.mjs';
-import {web} from './web.mjs';
-import {setup} from './setup.mjs';
+import {createApp,left} from './telegram/app.mjs';
+import {registerMenu} from './telegram/menu.mjs';
+import {vault,readKey} from './storage/vault.mjs';
+import {web} from './web/server.mjs';
+import {setup} from './telegram/setup.mjs';
 import {telegram} from './transport.mjs';
-import {telegramLaunch} from './mini.mjs';
+import {telegramLaunch, publicOrigin, links} from './web/mini.mjs';
 
 process.umask(0o077);
 const {DOMAIN,DATA_FILE='/data/users.sqlite'}=process.env;
@@ -44,13 +44,14 @@ async function schedule(app) {
 }
 
 async function main() {
-  if (!/^[\w.-]+$/.test(DOMAIN ?? '') || process.env.NODE_TLS_REJECT_UNAUTHORIZED==='0')
+  if (process.env.NODE_TLS_REJECT_UNAUTHORIZED==='0')
     throw new Error('Invalid settings');
-  const origin='https://'+DOMAIN;
+  const origin=publicOrigin(DOMAIN);
   const dir=dirname(DATA_FILE);
   if (dir==='/data') chmodSync(dir,0o700);
-  const tg=telegram(secret('telegram'));
-  const identify=telegramLaunch(secret('telegram'));
+  const token=secret('telegram');
+  const tg=telegram(token);
+  const identify=telegramLaunch(token);
   const me=await tg('getMe');
   const binding=setup({dir,me,tg});
   const pending=links();

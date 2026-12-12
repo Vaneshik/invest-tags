@@ -4,7 +4,7 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
-import {setup} from './setup.mjs';
+import {setup} from '../src/telegram/setup.mjs';
 
 const code='x'.repeat(32);
 const link={OWNER_LINK_HASH:createHash('sha256').update(code).digest('hex'),

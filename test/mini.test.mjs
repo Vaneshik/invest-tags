@@ -1,10 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
-import {telegramLaunch,miniButtons} from './mini.mjs';
-import {web} from './web.mjs';
-import {links} from './vault.mjs';
-import {registerMenu} from './menu.mjs';
+import {telegramLaunch,miniButtons,publicOrigin,links} from '../src/web/mini.mjs';
+import {web} from '../src/web/server.mjs';
+import {confirmConnection} from '../src/telegram/messages.mjs';
+import {registerMenu} from '../src/telegram/menu.mjs';
+
+test('the configured domain matches the browser origin and rejects paths',()=>{
+  assert.equal(publicOrigin('Tags.Example.ORG'),'https://tags.example.org');
+  for(const name of [undefined,'','https://tags.example.org','tags.example.org/app','example.org:8080']){
+    assert.throws(()=>publicOrigin(name));
+  }
+});
 
 const bot='1:test-only';
 const time=1800000000;
@@ -91,4 +98,55 @@ test('only account editing buttons open a Mini App, menu error keeps slash comma
   assert.equal(commands[0][0],'setMyCommands');
   assert.equal(commands.at(-1)[1].menu_button.type,'commands');
   assert.equal(noLog.mock.callCount(),1);
+});
+
+test('new links replace old links, expire, and carry the operation only on the server',()=>{
+  let now=0;
+  const store=links(()=>now);
+  const a=store.issue(11), b=store.issue(11,{mode:'replace',ref:'r'});
+  assert.equal(store.consume(a),undefined);
+  assert.deepEqual(store.consume(b).action,{mode:'replace',ref:'r'});
+  assert.equal(store.consume(b),undefined);
+  const c=store.issue(12);
+  now=600000;
+  assert.equal(store.consume(c),undefined);
+});
+
+test('one-time form enforces origin, consent and no token reflection',async t=>{
+  const pending=links(), origin='https://example.org';
+  const calls=[];
+  const notifications=[];
+  const server=web(origin,pending,async (id,token)=>{
+    calls.push([id,[...token]]);
+    return confirmConnection(id,{ids:['account-id'],history:[{time:0}]},
+      async (target,text)=>notifications.push({target,text}));
+  },'ExampleBot');
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>server.close());
+  const code=pending.issue(12);
+  const url='http://127.0.0.1:'+server.address().port;
+  const page=await fetch(url);
+  assert.equal(page.headers.get('referrer-policy'),'same-origin');
+  assert.equal(page.headers.get('strict-transport-security'),'max-age=31536000');
+  await page.text();
+  const send=(source,consent='yes',type='application/x-www-form-urlencoded')=>fetch(url+'/connect',{
+    method:'POST',headers:{origin:source,'content-type':type},
+    body:new URLSearchParams({code,token:'fake-token-only',consent})
+  });
+  assert.equal((await send('https://other.invalid')).status,403);
+  assert.equal((await send('null')).status,403);
+  assert.equal((await send(origin,'yes','text/plain')).status,403);
+  assert.equal((await send(origin,'no')).status,400);
+  const res=await send(origin,'yes','application/x-www-form-urlencoded; charset=UTF-8');
+  assert.equal(res.status,200);
+  const receipt=await res.json();
+  assert.equal(receipt.notified,true);
+  assert.equal(receipt.count,1);
+  assert.equal(receipt.username,'ExampleBot');
+  assert.doesNotMatch(JSON.stringify([receipt,notifications]),/fake-token-only|account-id/);
+  assert.equal((await send(origin)).status,410);
+  assert.deepEqual(calls,[[12,['fake-token-only']]]);
+  assert.equal(notifications.length,1);
+  assert.equal(notifications[0].target,12);
+  assert.match(notifications[0].text,/подключены/);
 });

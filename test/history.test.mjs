@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {DAY,measure,tag,needsUpdate} from './invest.mjs';
-import {reconstruct} from './history.mjs';
-import {statusText,receipt} from './messages.mjs';
+import {AccessError} from '../src/transport.mjs';
+import {DAY,measure,tag,needsUpdate} from '../src/portfolio/returns.mjs';
+import {reconstruct} from '../src/portfolio/history.mjs';
+import {statusText,receipt} from '../src/telegram/messages.mjs';
 
 const money=units=>({units:String(units),nano:0,currency:'rub'});
 const asset=(instrumentType,quantity,price)=>({
@@ -20,6 +21,47 @@ test('reverse trades, coupon, dividend, tax, fee and funding. Use prior close, n
   ].map(([kind,units,quantity])=>({kind,payment:money(units),quantity,uid:'share',type:'share',time:at+1}));
   const call=async()=>({candles:[candle('2026-11-13',111),candle('2026-11-11',100)]});
   assert.equal(await reconstruct(call,book,ledger,at),250);
+});
+
+test('before midnight UTC use the last available close within ten Moscow dates',async()=>{
+  const early=Date.parse('2026-11-12T00:10:00+03:00');
+  const next=candle('2026-11-12T00:00:00Z',110);
+  const prior=candle('2026-11-11T00:00:00Z',90);
+  const oldest=candle('2026-11-02T00:00:00Z',80);
+  const expired=candle('2026-11-01T00:00:00Z',70);
+  const value=candles=>reconstruct(async()=>({candles}),book,[],early);
+  assert.equal(await value([next,oldest,prior]),100+2*90);
+  assert.equal(await value([next,{...prior,isComplete:false},oldest]),100+2*80);
+  assert.equal(await value([expired,next]),null);
+});
+
+test('access errors from market data abort measurement instead of reporting missing history',async()=>{
+  const call=async method=>{
+    if (method==='GetPortfolio') return book[0];
+    if (method==='GetOperationsByCursor') return {items:[],hasNext:false};
+    assert.equal(method,'GetCandles');
+    throw new AccessError();
+  };
+  await assert.rejects(measure(call,{},['a']),AccessError);
+});
+
+test('a missing quote cannot mask a simultaneous access error for bond interest',async()=>{
+  const portfolio={positions:[asset('share',1,5),asset('bond',1,90)],totalAmountPortfolio:money(95)};
+  const call=async (method,body)=>{
+    if (method==='GetAccruedInterests') throw new AccessError();
+    return {candles:body.instrumentId==='share'?[]:[candle('2026-11-12',90)]};
+  };
+  await assert.rejects(reconstruct(call,[portfolio],[],at),AccessError);
+});
+
+test('a previous close still uses the bond accrual of the valuation date in Moscow',async()=>{
+  const early=Date.parse('2026-11-12T00:10:00+03:00');
+  const portfolio={positions:[asset('bond',1,900)],totalAmountPortfolio:money(900)};
+  const call=async method=>method==='GetCandles'
+    ? {candles:[candle('2026-11-12',100),candle('2026-11-11',90)]}
+    : {accruedInterests:[{date:'2026-11-11',nominal:money(900),value:money(3)},
+        {date:'2026-11-12',nominal:money(900),value:money(5)}]};
+  assert.equal(await reconstruct(call,[portfolio],[],early),815);
 });
 
 test('value fully sold historical bonds at historical nominal plus accrued interest',async()=>{

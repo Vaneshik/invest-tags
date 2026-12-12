@@ -1,5 +1,5 @@
 import {counts} from './messages.mjs';
-import {miniURL} from './mini.mjs';
+import {miniURL} from '../web/mini.mjs';
 
 export const commands=[
   ['start','Главное меню'],

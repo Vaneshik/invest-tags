@@ -5,7 +5,7 @@ import {randomBytes,createCipheriv} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {mkdtempSync,readFileSync,rmSync,statSync} from 'node:fs';
-import {vault,links,readKey} from './vault.mjs';
+import {vault,readKey} from '../src/storage/vault.mjs';
 
 function fixture(t) {
   const dir=mkdtempSync(join(tmpdir(),'invest-vault-'));
@@ -81,16 +81,30 @@ test('failed write is atomic and ciphertext is bound to the correct slot',t=>{
   raw.close();
   assert.throws(()=>vault(f.path,f.key,f.chat));
 });
-test('new links replace old links, expire, and carry the operation only on the server',()=>{
-  let now=0;
-  const store=links(()=>now);
-  const a=store.issue(11), b=store.issue(11,{mode:'replace',ref:'r'});
-  assert.equal(store.consume(a),undefined);
-  assert.deepEqual(store.consume(b).action,{mode:'replace',ref:'r'});
-  assert.equal(store.consume(b),undefined);
-  const c=store.issue(12);
-  now=600000;
-  assert.equal(store.consume(c),undefined);
+
+test('key format is checked before opening the database',()=>{
   assert.equal(readKey('ab'.repeat(32)+'\n').length,32);
   assert.throws(()=>readKey('ab'.repeat(32)+'!'));
+});
+
+test('encrypted storage survives restart, rejects a different key or chat, deletes',t=>{
+  const {path:filename,key}=fixture(t);
+  let db=vault(filename,key,'-1');
+  const data={connections:[{ref:'abc'}]};
+  const values=new Map([['abc','dummy']]);
+  assert.throws(()=>db.put(1,{token:'dummy'}));
+  db.put(1,data,values);
+  db.close();
+  assert.ok(!readFileSync(filename).includes('dummy'));
+  assert.throws(()=>vault(filename,randomBytes(32),'-1'));
+  assert.throws(()=>vault(filename,key,'-2'));
+  db=vault(filename,key,'-1');
+  assert.deepEqual(db.get(1),data);
+  assert.deepEqual(db.credentials(1),values);
+  db.purge(1,'old');
+  assert.deepEqual(db.get(1),{removing:true,published:'old'});
+  assert.equal(db.credentials(1).size,0);
+  db.drop(1);
+  assert.deepEqual(db.ids(),[]);
+  db.close();
 });

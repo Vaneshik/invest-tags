@@ -1,13 +1,13 @@
 import {createServer} from 'node:http';
 import {readFileSync} from 'node:fs';
-import {BATCH_SIZE,LinkError,validateBatch} from './connections.mjs';
+import {BATCH_SIZE,LinkError,validateBatch} from '../portfolio/connections.mjs';
 
 const assets=new Map([
   ['/', ['text/html','index.html']],
   ['/link.js', ['text/javascript','link.js']],
   ['/theme.css', ['text/css','theme.css']],
   ['/mark.svg', ['image/svg+xml','mark.svg']]
-].map(([path,[type,file]])=>[path,{type,body:readFileSync(new URL('./'+file,import.meta.url))}]));
+].map(([path,[type,file]])=>[path,{type,body:readFileSync(new URL('../../public/'+file,import.meta.url))}]));
 
 const errors={
   stale:'Сеанс завершён или форма уже отправлена.',
@@ -25,10 +25,12 @@ const errors={
   busy:'Сейчас много подключений. Повторите через минуту.'
 };
 const MAX_BODY=32768;
+const loopback=new Set(['127.0.0.1','::1','::ffff:127.0.0.1']);
 
 export function web(origin,links,connect,username,healthy=()=>true,mini) {
   let active=0;
   const server=createServer({requestTimeout:15000,headersTimeout:10000,maxHeaderSize:8192},async (req,res)=>{
+    res.setHeader('Strict-Transport-Security','max-age=31536000');
     res.setHeader('Cache-Control','no-store, max-age=0');
     res.setHeader('Referrer-Policy','same-origin');
     res.setHeader('X-Content-Type-Options','nosniff');
@@ -45,7 +47,8 @@ export function web(origin,links,connect,username,healthy=()=>true,mini) {
     }
     const json=(status,data)=>send(status,JSON.stringify(data),'application/json');
     const fail=(status,key,index)=>json(status,{error:errors[key] ?? errors.temporary,index,username});
-    if (req.method==='GET' && req.url==='/healthz') {
+    // The Docker health check runs inside the container.
+    if (req.method==='GET' && req.url==='/healthz' && loopback.has(req.socket.remoteAddress)) {
       const ok=healthy();
       return send(ok?200:503,ok?'ok':'waiting');
     }

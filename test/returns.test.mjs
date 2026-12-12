@@ -1,13 +1,8 @@
-import {join,dirname} from 'node:path';
-import {tmpdir} from 'node:os';
-import {mkdtempSync,readFileSync,unlinkSync,rmdirSync} from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {accounts,AccessError,measure,tag,flows,dietz,DAY,income,needsUpdate} from './invest.mjs';
-import {incomeText,confirmConnection,statusText} from './messages.mjs';
-import {links,vault} from './vault.mjs';
-import {web} from './web.mjs';
-import {randomBytes} from 'node:crypto';
+import {AccessError} from '../src/transport.mjs';
+import {accounts,measure,tag,flows,dietz,DAY,income,needsUpdate} from '../src/portfolio/returns.mjs';
+import {incomeText,confirmConnection,statusText} from '../src/telegram/messages.mjs';
 
 const account={id:'a',type:'ACCOUNT_TYPE_TINKOFF',accessLevel:'ACCOUNT_ACCESS_LEVEL_READ_ONLY'};
 const money=units=>({currency:'rub',units:String(units),nano:0});
@@ -41,6 +36,15 @@ test('Modified Dietz neutralizes deposits, withdrawals and internal transfers',(
   assert.equal(calc(100,null),null);
   assert.equal(calc(0,-200),null);
 });
+test('Dietz rejects a zero base rounded up by summing account balances',()=>{
+  const start={time:0,value:1000+2000.14};
+  const end={time:10,value:0};
+  assert.equal(dietz(start,end,[{time:5,amount:-6000.28}]),null);
+  assert.ok(Number.isFinite(dietz(start,end,[{time:5,amount:-6000.26}])));
+  assert.equal(dietz({time:0,value:1e-9},{time:10,value:2e-9},[]),100);
+  assert.equal(dietz({time:0,value:0.1},{time:10,value:0.3},[{time:5,amount:0.2}]),0);
+  assert.equal(dietz(start,{time:10,value:Infinity},[]),null);
+});
 test('pagination, currency and securities guard',async()=>{
   const result=await flows(async(_,b)=>({
     items:(b.cursor?['INPUT_SECURITIES','INPUT']:['OUTPUT']).map(type=>({
@@ -54,67 +58,9 @@ test('tags fit Telegram and do not invent missing returns',()=>{
   assert.equal(tag([null,null]),'');
   assert.equal(tag([-2.4,18.7]),'М-2.4% Г+18.7%');
   assert.equal(tag([2,null]),'М+2.0% Г—');
+  assert.equal(tag([-0.01,0.01]),'М-0.0% Г+0.0%');
+  assert.equal(tag([-0.2,99999.9]),'М-0% Г+100000%');
   assert.ok(tag([120.3,999.5]).length<=16);
-});
-test('encrypted storage survives restart, rejects a different key or chat, deletes',t=>{
-  const key=randomBytes(32);
-  const filename=join(mkdtempSync(join(tmpdir(),'invest-test-')),'test.sqlite');
-  t.after(()=>{unlinkSync(filename); rmdirSync(dirname(filename));});
-  let db=vault(filename,key,'-1');
-  const data={connections:[{ref:'abc'}]};
-  const values=new Map([['abc','dummy']]);
-  assert.throws(()=>db.put(1,{token:'dummy'}));
-  db.put(1,data,values);
-  db.close();
-  assert.ok(!readFileSync(filename).includes('dummy'));
-  assert.throws(()=>vault(filename,randomBytes(32),'-1'));
-  assert.throws(()=>vault(filename,key,'-2'));
-  db=vault(filename,key,'-1');
-  assert.deepEqual(db.get(1),data);
-  assert.deepEqual(db.credentials(1),values);
-  db.purge(1,'old');
-  assert.deepEqual(db.get(1),{removing:true,published:'old'});
-  assert.equal(db.credentials(1).size,0);
-  db.drop(1);
-  assert.deepEqual(db.ids(),[]);
-  db.close();
-});
-test('one-time form enforces origin, consent and no token reflection',async t=>{
-  const pending=links(), origin='https://example.org';
-  const calls=[];
-  const notifications=[];
-  const server=web(origin,pending,async (id,token)=>{
-    calls.push([id,[...token]]);
-    return confirmConnection(id,{ids:['account-id'],history:[{time:0}]},
-      async (target,text)=>notifications.push({target,text}));
-  },'ExampleBot');
-  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-  t.after(()=>server.close());
-  const code=pending.issue(12);
-  const url='http://127.0.0.1:'+server.address().port;
-  const page=await fetch(url);
-  assert.equal(page.headers.get('referrer-policy'),'same-origin');
-  await page.text();
-  const send=(source,consent='yes',type='application/x-www-form-urlencoded')=>fetch(url+'/connect',{
-    method:'POST',headers:{origin:source,'content-type':type},
-    body:new URLSearchParams({code,token:'fake-token-only',consent})
-  });
-  assert.equal((await send('https://other.invalid')).status,403);
-  assert.equal((await send('null')).status,403);
-  assert.equal((await send(origin,'yes','text/plain')).status,403);
-  assert.equal((await send(origin,'no')).status,400);
-  const res=await send(origin,'yes','application/x-www-form-urlencoded; charset=UTF-8');
-  assert.equal(res.status,200);
-  const receipt=await res.json();
-  assert.equal(receipt.notified,true);
-  assert.equal(receipt.count,1);
-  assert.equal(receipt.username,'ExampleBot');
-  assert.doesNotMatch(JSON.stringify([receipt,notifications]),/fake-token-only|account-id/);
-  assert.equal((await send(origin)).status,410);
-  assert.deepEqual(calls,[[12,['fake-token-only']]]);
-  assert.equal(notifications.length,1);
-  assert.equal(notifications[0].target,12);
-  assert.match(notifications[0].text,/подключены/);
 });
 
 test('Telegram failure does not invalidate a completed link, dates use Moscow time',async()=>{
@@ -157,6 +103,14 @@ test('count ordinary payouts once via portfolio value, adjust card distributions
   assert.equal(dietz({time:0,value:100},{time:10,value:109},movements),18);
 });
 
+test('paused accounts retry at the daily close, not at midnight',()=>{
+  const close=Date.parse('2026-03-10T22:00:00+03:00');
+  const profile={paused:true,checked:close};
+  assert.equal(needsUpdate(profile,close+2*3600000),false);
+  assert.equal(needsUpdate(profile,close+DAY-1),false);
+  assert.equal(needsUpdate(profile,close+DAY),true);
+  assert.equal(needsUpdate({paused:true},close),true);
+});
 test('connection during the day still gets a daily close, with catch-up after downtime',()=>{
   const at=t=>Date.parse('2026-03-10T'+t+':00+03:00');
   const data=time=>({estimated:[false,false],history:[{time}]});

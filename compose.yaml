@@ -1,81 +1,64 @@
+x-app: &app
+  image: ${COMPOSE_PROJECT_NAME:-invest-tags}-bot
+  pull_policy: never
+  user: "10001:10001"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  ulimits:
+    core: 0
+  volumes:
+    - database:/data
+  logging:
+    driver: local
+    options:
+      max-size: "5m"
+      max-file: "3"
+
 services:
   bot:
+    <<: *app
     build: .
-    image: ${COMPOSE_PROJECT_NAME:-invest-tags}-bot
-    pull_policy: never
     restart: unless-stopped
     init: true
     stop_grace_period: 35s
-    user: "10001:10001"
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
     pids_limit: 96
     mem_limit: 384m
-    ulimits:
-      core: 0
+    ports:
+      - "127.0.0.1:${PROXY_PORT:-18743}:8080"
     environment:
-      DOMAIN: ${DOMAIN:?Set DOMAIN}
+      DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
       CHAT_ID: ${CHAT_ID:-}
       OWNER_ID: ${OWNER_ID:-}
       OWNER_LINK_HASH: ${OWNER_LINK_HASH:-}
       OWNER_LINK_EXPIRES: ${OWNER_LINK_EXPIRES:-}
-    volumes:
-      - database:/data
     secrets: [telegram, key]
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/healthz',{signal:AbortSignal.timeout(3000)}).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:8080/healthz', {signal: AbortSignal.timeout(3000)})
+          .then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 15s
-    logging: &logs
-      driver: local
-      options:
-        max-size: "5m"
-        max-file: "3"
+
   ops:
+    <<: *app
     profiles: [maintenance]
-    image: ${COMPOSE_PROJECT_NAME:-invest-tags}-bot
-    pull_policy: never
     network_mode: none
-    user: "10001:10001"
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    ulimits:
-      core: 0
+    entrypoint: ["node", "--disable-sigusr1", "--disable-proto=throw", "src/storage/ops.mjs"]
     environment:
       CHAT_ID: ${CHAT_ID:-}
       OWNER_ID: ${OWNER_ID:-}
-    volumes:
-      - database:/data
     secrets: [key]
-    entrypoint: ["node", "--disable-sigusr1", "--disable-proto=throw", "ops.mjs"]
-    logging: *logs
-  caddy:
-    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
-    restart: unless-stopped
-    read_only: true
-    cap_drop: [ALL]
-    cap_add: [NET_BIND_SERVICE]
-    security_opt: ["no-new-privileges:true"]
-    pids_limit: 96
-    mem_limit: 192m
-    ulimits:
-      core: 0
-    environment:
-      DOMAIN: ${DOMAIN:?Set DOMAIN}
-    ports: ["80:80", "443:443"]
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - certificates:/data
-    tmpfs:
-      - /config:noexec,nosuid,nodev,size=8m
-    logging: *logs
+
 volumes:
   database:
-  certificates:
+
 secrets:
   telegram:
     file: ./secrets/telegram

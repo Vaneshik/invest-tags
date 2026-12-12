@@ -4,8 +4,8 @@ import {randomBytes} from 'node:crypto';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {mkdtempSync,mkdirSync,rmSync,readdirSync,readFileSync,writeFileSync,statSync} from 'node:fs';
-import {maintain} from './ops.mjs';
-import {vault} from './vault.mjs';
+import {maintain} from '../src/storage/ops.mjs';
+import {vault} from '../src/storage/vault.mjs';
 
 function fixture(t) {
   const dir=mkdtempSync(join(tmpdir(),'invest-ops-'));

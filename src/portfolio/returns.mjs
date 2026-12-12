@@ -1,16 +1,15 @@
 import {reconstruct} from './history.mjs';
-import {AccessError} from './transport.mjs';
-export {AccessError,client} from './transport.mjs';
+import {AccessError} from '../transport.mjs';
 
 export const DAY = 86400000;
 export const day = t => Math.floor((t + 3 * 3600000) / DAY);
 export function needsUpdate(data,now) {
   if (data.recalculate) return true;
-  if (data.paused) return false;
-  if (!data.estimated) return true; // one-time upgrade of pre-backfill records
   // A new connection at noon should still get the 22:00 Moscow close.
   // Compute the most recent scheduled cutoff, including missed runs.
   const due=day(now-22*3600000)*DAY+19*3600000;
+  if (data.paused) return (data.checked ?? 0)<due;
+  if (!data.estimated) return true; // one-time upgrade of pre-backfill records
   return (data.history.at(-1)?.time ?? 0)<due;
 }
 export async function accounts(call) {
@@ -117,14 +116,26 @@ export async function income(call,ids,to=Date.now()) {
 export function dietz(start, end, operations) {
   if (!start || end.time <= start.time) return null;
   let net = 0, capital = start.value;
+  let capitalScale = Math.abs(start.value), profitScale = capitalScale + Math.abs(end.value);
+  let count = 0;
   for (const {time,amount} of operations) {
     if (time <= start.time || time > end.time) continue;
     if (!Number.isFinite(amount)) return null;
+    const weighted = amount * (end.time - time) / (end.time - start.time);
     net += amount;
-    capital += amount * (end.time - time) / (end.time - start.time);
+    capital += weighted;
+    capitalScale += Math.abs(weighted);
+    profitScale += Math.abs(amount);
+    count++;
   }
-  const pct = 100 * (end.value - start.value - net) / capital;
-  return capital > 0 && Number.isFinite(pct) ? pct : null;
+  // Cancellation can leave a tiny nonzero base or profit. Bound roundoff
+  // relative to the terms being summed, so small portfolios still work.
+  const tolerance = Number.EPSILON * (count + 3);
+  if (!(capital > tolerance * capitalScale) || !Number.isFinite(profitScale)) return null;
+  const profit = end.value - start.value - net;
+  if (Math.abs(profit) <= tolerance * profitScale) return 0;
+  const pct = 100 * profit / capital;
+  return Number.isFinite(pct) ? pct : null;
 }
 
 // A change of token alone must not reset history. When accounts are removed,
@@ -180,8 +191,7 @@ export function tag(returns) {
     const text = returns.map((x,i) => {
       const prefix = i ? 'Г' : 'М';
       if (x == null) return prefix + '—';
-      const n = Number(x.toFixed(digits));
-      return prefix + (n < 0 ? '' : '+') + n.toFixed(digits) + '%';
+      return prefix + (x < 0 ? '' : '+') + x.toFixed(digits) + '%';
     }).join(' ');
     if (text.length <= 16) return text;
   }

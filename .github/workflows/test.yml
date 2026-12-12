@@ -13,9 +13,22 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - run: node --check bot.mjs && node --check link.js && node --test
-      - run: bash -n scripts/init.sh && bash -n scripts/lan-cert.sh && sh -n scripts/check-container.sh
-      - run: |
-          echo 'synthetic-only' > canary.mjs
+      - run: node --check src/bot.mjs && node --check public/link.js && node --test
+      - run: bash -n scripts/init.sh
+      - name: Check Compose
+        run: |
+          docker compose --env-file .env.example --profile maintenance config --format json |
+            jq -e '
+              (.services | keys == ["bot", "ops"]) and
+              (.services.bot.ports | length == 1 and all(
+                .host_ip == "127.0.0.1" and .target == 8080 and .published == "18743" and .protocol == "tcp"
+              )) and
+              .services.ops.network_mode == "none" and .services.ops.ports == null and
+              [.services.ops.secrets[].source] == ["key"]'
+      - name: Test the image offline
+        run: |
+          echo 'synthetic-only' > src/.env
+          echo 'synthetic-only' > public/unlisted.txt
           docker build -t invest-tags:test .
-          sh scripts/check-container.sh invest-tags:test
+          docker run --rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            -v /data invest-tags:test node --input-type=module < scripts/check-container.mjs

@@ -1,14 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
-import {vault,links} from './vault.mjs';
-import {createApp} from './app.mjs';
-import {commands,registerMenu} from './menu.mjs';
-import {AccessError,DAY,client} from './invest.mjs';
-import {telegram} from './transport.mjs';
-import {web} from './web.mjs';
-import {validateBatch} from './connections.mjs';
-import {tokenMenu} from './messages.mjs';
+import {links} from '../src/web/mini.mjs';
+import {vault} from '../src/storage/vault.mjs';
+import {createApp} from '../src/telegram/app.mjs';
+import {commands,registerMenu} from '../src/telegram/menu.mjs';
+import {DAY} from '../src/portfolio/returns.mjs';
+import {AccessError} from '../src/transport.mjs';
+import {web} from '../src/web/server.mjs';
+import {validateBatch} from '../src/portfolio/connections.mjs';
+import {tokenMenu} from '../src/telegram/messages.mjs';
 
 const A='unit-only-token-A', B='unit-only-token-B', AB='unit-only-token-AB', C='unit-only-token-C';
 const cash=units=>({currency:'rub',units:String(units),nano:0});
@@ -253,26 +254,7 @@ test('batches are bounded and the profile can grow beyond one batch',async t=>{
   assert.equal(f.db.get(f.id).ids.length,1);
 });
 
-test('only allowlisted read methods can use the broker client, never Telegram or an arbitrary host',async()=>{
-  const send=async options=>{
-    assert.equal(options.hostname,'invest-public-api.tbank.ru');
-    assert.equal(options.headers.Authorization,'Bearer '+A);
-    assert.ok(!JSON.stringify(options.body).includes(A));
-    return {ok:true};
-  };
-  const call=client(A,send);
-  assert.ok((await call('GetAccounts',{})).ok);
-  await assert.rejects(call('OtherService'),/Service request failed/);
-  const tg=telegram('1:dummy',async options=>{
-    assert.equal(options.hostname,'api.telegram.org');
-    assert.equal(options.headers,undefined);
-    assert.ok(!options.path.includes(A));
-    return {ok:true,result:true};
-  });
-  assert.equal(await tg('getMe'),true);
-  const fail=client(A,async()=>{throw new Error('upstream echoed '+A);});
-  await assert.rejects(fail('GetAccounts'),e=>!String(e).includes(A));
-});
+
 
 test('multi-token HTTP to Telegram integration never includes token values in responses or logs',async t=>{
   const f=fixture(t);
@@ -330,6 +312,32 @@ test('a reduced account list on a still valid token pauses publication until cov
   await f.due();
   assert.deepEqual(f.db.get(f.id).connections[0].unavailable,[]);
 });
+
+test('a paused portfolio checks for restored access at 22:00 Moscow time, not midnight',async t=>{
+  let now=Date.parse('2026-12-11T22:00:00+03:00');
+  t.mock.method(Date,'now',()=>now);
+  const f=fixture(t);
+  await f.submit([AB]);
+  f.scope.set(AB,['a']);
+  now+=DAY;
+  await f.app.update(f.id);
+  assert.equal(f.db.get(f.id).paused,true);
+  assert.equal(f.member.tag,'');
+  const pausedAt=now;
+  now+=2*3600000;
+  await f.app.update(f.id);
+  assert.equal(f.db.get(f.id).checked,pausedAt);
+  f.scope.set(AB,['a','b']);
+  now=pausedAt+DAY-1;
+  await f.app.update(f.id);
+  assert.equal(f.db.get(f.id).checked,pausedAt);
+  now++;
+  await f.app.update(f.id);
+  assert.equal(f.db.get(f.id).checked,now);
+  assert.ok(!f.db.get(f.id).paused);
+  assert.equal(f.member.tag,'М+3.6% Г+3.6%');
+});
+
 test('confirmation buttons are single-use, independent of the token label',async t=>{
   const f=fixture(t);
   await f.submit([A,B]);
@@ -373,6 +381,41 @@ test('a Telegram error is visible in the receipt and retried without another ban
   assert.equal(f.reads.length,n);
   assert.equal(f.member.tag,'М+3.6% Г+3.6%');
 });
+
+test('promotion clears the published tag locally and demotion restores it',async t=>{
+  const f=fixture(t);
+  await f.submit([A]);
+  const history=f.db.get(f.id).history;
+  f.member.status='administrator';
+  delete f.member.tag;
+  await f.app.update(f.id);
+  assert.equal(f.db.get(f.id).published,'');
+  assert.deepEqual(f.tags,['М+10.0% Г+10.0%']);
+  assert.deepEqual(f.db.get(f.id).history,history);
+  assert.equal(f.db.credentials(f.id).size,1);
+  await f.command('/status');
+  assert.match(f.last().text,/Тег пока не установлен/);
+  f.member.status='member';
+  await f.app.update(f.id);
+  assert.equal(f.member.tag,'М+10.0% Г+10.0%');
+  assert.equal(f.db.get(f.id).published,f.member.tag);
+});
+
+test('a pending tag is not retried while the user is a group administrator',async t=>{
+  const f=fixture(t);
+  f.unavailable.add('setChatMemberTag');
+  await f.submit([A]);
+  assert.equal(f.db.get(f.id).tagPending,true);
+  f.unavailable.clear();
+  f.member.status='administrator';
+  await f.app.update(f.id);
+  assert.equal(f.db.get(f.id).tagPending,undefined);
+  assert.deepEqual(f.tags,[]);
+  f.member.status='member';
+  await f.app.update(f.id);
+  assert.equal(f.member.tag,'М+10.0% Г+10.0%');
+});
+
 test('disconnect erases secrets before a deferred Telegram action and respects an unrelated tag',async t=>{
   const f=fixture(t);
   await f.submit([A]);

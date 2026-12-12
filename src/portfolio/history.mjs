@@ -1,3 +1,5 @@
+import {AccessError} from '../transport.mjs';
+
 const DAY=86400000;
 const trades=new Set(['BUY','SELL','BUY_MARGIN','SELL_MARGIN']);
 const cashOnly=new Set([
@@ -65,11 +67,14 @@ function holdings(portfolios,ledger,at) {
 async function closingPrice(call,{uid,type},at) {
   const date=new Date(at+3*3600000).toISOString().slice(0,10);
   const midnight=Date.parse(date+'T00:00:00Z');
-  const range={instrumentId:uid,from:new Date(midnight-10*DAY).toISOString(),
+  // The Moscow date rolls over three hours before its UTC candle timestamp.
+  const cutoff=Math.min(at,midnight);
+  const earliest=midnight-10*DAY;
+  const range={instrumentId:uid,from:new Date(earliest).toISOString(),
     to:new Date(midnight+DAY-1).toISOString()};
   const {candles}=await call('GetCandles',{...range,interval:'CANDLE_INTERVAL_DAY'});
-  const candle=candles.filter(c=>c.isComplete && Date.parse(c.time)<=midnight &&
-    Date.parse(c.time)>=midnight-10*DAY).sort((a,b)=>Date.parse(b.time)-Date.parse(a.time))[0];
+  const candle=candles.filter(c=>c.isComplete && Date.parse(c.time)<=cutoff &&
+    Date.parse(c.time)>=earliest).sort((a,b)=>Date.parse(b.time)-Date.parse(a.time))[0];
   const price=number(candle?.close);
   if (!(price>0)) throw new Error('Price');
   if (type!=='bond') return price;
@@ -81,18 +86,25 @@ async function closingPrice(call,{uid,type},at) {
 }
 
 export async function reconstruct(call,portfolios,ledger,at) {
+  let state;
   try {
-    const {cash,positions}=holdings(portfolios,ledger,at);
-    let total=cash;
-    // Keep requests bounded. A missing quote invalidates the whole estimate.
-    for (let i=0;i<positions.length;i+=4) {
-      const chunk=positions.slice(i,i+4);
-      const values=await Promise.all(chunk.map(async p=>p.quantity*await closingPrice(call,p,at)));
-      total+=values.reduce((sum,v)=>sum+v,0);
-    }
-    if (!Number.isFinite(total) || total < -0.01) return null;
-    return Math.max(total,0);
+    state=holdings(portfolios,ledger,at);
   } catch {
     return null;
   }
+  const {cash,positions}=state;
+  let total=cash;
+  for (let i=0;i<positions.length;i+=4) {
+    const chunk=positions.slice(i,i+4);
+    // A missing quote must not hide a concurrent authorization failure.
+    const prices=await Promise.allSettled(chunk.map(p=>closingPrice(call,p,at)));
+    const denied=prices.find(p=>p.status==='rejected' && p.reason instanceof AccessError);
+    if (denied) throw denied.reason;
+    for (const [j,price] of prices.entries()) {
+      if (price.status==='rejected') return null;
+      total+=chunk[j].quantity*price.value;
+    }
+  }
+  if (!Number.isFinite(total) || total < -0.01) return null;
+  return Math.max(total,0);
 }

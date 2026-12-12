@@ -1,9 +1,9 @@
-import {tag,needsUpdate,day} from './invest.mjs';
+import {tag,needsUpdate} from '../portfolio/returns.mjs';
 import {confirmConnection,statusText,incomeText,removalMenu,tokenMenu} from './messages.mjs';
-import {LinkError,editConnections,resolveConnections,calculate,payoutReport,afterRemoval} from './connections.mjs';
+import {LinkError,editConnections,resolveConnections,calculate,payoutReport,afterRemoval} from '../portfolio/connections.mjs';
 import {home,guides,guide,button,homeRow,reports,manage,back} from './menu.mjs';
-import {newRef} from './vault.mjs';
-import {miniButtons} from './mini.mjs';
+import {newRef} from '../storage/vault.mjs';
+import {miniButtons} from '../web/mini.mjs';
 
 export const left=m=>['left','kicked'].includes(m.status) || (m.status==='restricted' && !m.is_member);
 
@@ -35,15 +35,15 @@ export function createApp({db,links,origin,chatId,tg,makeClient}) {
   }
 
   async function publish(id,data,m) {
-    if (m.status!=='member') return;
+    const canTag=m.status==='member';
     const last=data.history.at(-1);
     const fresh=last && Date.now()-last.time<26*3600000;
-    const desired=!data.paused && !data.recalculate && fresh ? tag(data.returns) : '';
+    const desired=canTag && !data.paused && !data.recalculate && fresh ? tag(data.returns) : '';
     const unchanged=desired===data.published && (!desired || m.tag===desired);
     if (unchanged && !data.tagPending) return;
     // Do not clear an unrelated tag when an estimate becomes unavailable.
     try {
-      if (!unchanged && (desired || (data.published && m.tag===data.published))) await setTag(id,desired);
+      if (canTag && !unchanged && (desired || (data.published && m.tag===data.published))) await setTag(id,desired);
     } catch (e) {
       if (!data.tagPending) {
         data.tagPending=true;
@@ -151,8 +151,7 @@ export function createApp({db,links,origin,chatId,tg,makeClient}) {
       if (data.removing) return remove(id);
       const m=await member(id);
       if (left(m)) { forget(id);return; }
-      const now=Date.now();
-      if (needsUpdate(data,now) || (data.paused && day(data.checked)<day(now))) {
+      if (needsUpdate(data,Date.now())) {
         try {
           data=await saveCheck(id,data,await refresh(id,data));
         } catch {

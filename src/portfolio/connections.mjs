@@ -1,5 +1,6 @@
-import {accounts,AccessError,client,measure,income,rebaseHistory} from './invest.mjs';
-import {newRef} from './vault.mjs';
+import {AccessError,client} from '../transport.mjs';
+import {accounts,measure,income,rebaseHistory} from './returns.mjs';
+import {newRef} from '../storage/vault.mjs';
 
 export const BATCH_SIZE=10;
 
@@ -103,7 +104,8 @@ export async function calculate(profile,resolved) {
   const {connections,nextNumber,ids,missing,call}=resolved;
   const base={connections,nextNumber,published:profile?.published ?? ''};
   if (missing.length || !ids.length) {
-    return {...base,ids:profile?.ids ?? [],history:profile?.history ?? [],
+    const expected=uniqueIds(connections);
+    return {...base,ids:expected,history:rebaseHistory(profile ?? {},expected),
       returns:[null,null],estimated:[false,false],paused:true,missing:missing.length};
   }
   return {...base,...await measure(call,profile ?? {},ids)};
