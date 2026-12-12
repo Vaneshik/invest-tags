@@ -1,20 +1,20 @@
-import {readFileSync,chmodSync} from 'node:fs';
-import {dirname} from 'node:path';
-import {setTimeout as wait} from 'node:timers/promises';
-import {createApp,left} from './telegram/app.mjs';
-import {registerMenu} from './telegram/menu.mjs';
-import {vault,readKey} from './storage/vault.mjs';
-import {web} from './web/server.mjs';
-import {setup} from './telegram/setup.mjs';
-import {telegram} from './transport.mjs';
-import {telegramLaunch, publicOrigin, links} from './web/mini.mjs';
+import { readFileSync, chmodSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
+import { createApp, left } from './telegram/app.mjs';
+import { registerMenu } from './telegram/menu.mjs';
+import { vault, readKey } from './storage/vault.mjs';
+import { web } from './web/server.mjs';
+import { setup } from './telegram/setup.mjs';
+import { telegram } from './transport.mjs';
+import { telegramLaunch, publicOrigin, links } from './web/mini.mjs';
 
 process.umask(0o077);
-const {DOMAIN,DATA_FILE='/data/users.sqlite'}=process.env;
-const secret=name=>readFileSync('/run/secrets/'+name,'utf8').trim();
-const stopping=new AbortController();
-const pause=ms=>wait(ms,undefined,{signal:stopping.signal}).catch(()=>{});
-let server,db;
+const { DOMAIN, DATA_FILE = '/data/users.sqlite' } = process.env;
+const secret = name => readFileSync('/run/secrets/' + name, 'utf8').trim();
+const stopping = new AbortController();
+const pause = ms => wait(ms, undefined, { signal: stopping.signal }).catch(() => {});
+let server, db;
 
 function shutdown() {
   if (stopping.signal.aborted) return;
@@ -22,11 +22,11 @@ function shutdown() {
   server?.close();
   // SQLite transactions are synchronous. Leave enough time for in-flight
   // Telegram replies and gracefully give up if the network is down.
-  setTimeout(()=>process.exit(0),30000).unref();
+  setTimeout(() => process.exit(0), 30000).unref();
 }
-process.once('SIGINT',shutdown);
-process.once('SIGTERM',shutdown);
-process.on('uncaughtException',()=>{
+process.once('SIGINT', shutdown);
+process.once('SIGTERM', shutdown);
+process.on('uncaughtException', () => {
   console.error('Остановка приложения после внутренней ошибки.');
   process.exit(1);
 });
@@ -35,68 +35,90 @@ async function schedule(app) {
   while (!stopping.signal.aborted) {
     for (const id of db.ids()) {
       if (stopping.signal.aborted) return;
-      try { await app.update(id); }
-      catch {console.warn('Не удалось обновить тег. Проверьте права бота и связь.');}
+      try {
+        await app.update(id);
+      } catch {
+        console.warn('Не удалось обновить тег. Проверьте права бота и связь.');
+      }
       await pause(500);
     }
-    await pause(15*60000);
+    await pause(15 * 60000);
   }
 }
 
 async function main() {
-  if (process.env.NODE_TLS_REJECT_UNAUTHORIZED==='0')
-    throw new Error('Invalid settings');
-  const origin=publicOrigin(DOMAIN);
-  const dir=dirname(DATA_FILE);
-  if (dir==='/data') chmodSync(dir,0o700);
-  const token=secret('telegram');
-  const tg=telegram(token);
-  const identify=telegramLaunch(token);
-  const me=await tg('getMe');
-  const binding=setup({dir,me,tg});
-  const pending=links();
-  let app,job,offset=0,lastPoll=Date.now();
+  if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0') throw new Error('Invalid settings');
+  const origin = publicOrigin(DOMAIN);
+  const dir = dirname(DATA_FILE);
+  if (dir === '/data') chmodSync(dir, 0o700);
+  const token = secret('telegram');
+  const tg = telegram(token);
+  const identify = telegramLaunch(token);
+  const me = await tg('getMe');
+  const binding = setup({ dir, me, tg });
+  const pending = links();
+  let app,
+    job,
+    offset = 0,
+    lastPoll = Date.now();
   function activate() {
-    const key=readKey(secret('key'));
-    try { db=vault(DATA_FILE,key,binding.group); }
-    finally {key.fill(0);}
-    app=createApp({db,links:pending,origin,chatId:binding.group,tg});
-    job=schedule(app);
+    const key = readKey(secret('key'));
+    try {
+      db = vault(DATA_FILE, key, binding.group);
+    } finally {
+      key.fill(0);
+    }
+    app = createApp({ db, links: pending, origin, chatId: binding.group, tg });
+    job = schedule(app);
     console.log('Invest Tags запущен.');
   }
   if (binding.group) activate();
   else console.log('Ожидается /setup от владельца.');
-  server=web(origin,pending,(...args)=>app.connect(...args),me.username,
-    ()=>!stopping.signal.aborted && Date.now()-lastPoll<180000,
-    {identify,begin:(...args)=>app?.begin(...args)});
+  server = web(
+    origin,
+    pending,
+    (...args) => app.connect(...args),
+    me.username,
+    () => !stopping.signal.aborted && Date.now() - lastPoll < 180000,
+    { identify, begin: (...args) => app?.begin(...args) }
+  );
   server.listen(8080);
-  let nextMenuAttempt=0;
+  let nextMenuAttempt = 0;
 
   async function handle(u) {
     try {
-      const change=u.chat_member;
-      if (app && String(change?.chat.id)===binding.group && left(change.new_chat_member))
+      const change = u.chat_member;
+      if (app && String(change?.chat.id) === binding.group && left(change.new_chat_member))
         await app.leave(change.new_chat_member.user.id);
       if (u.callback_query && app) await app.callback(u.callback_query);
       if (u.message) {
-        if (app && u.message.chat.type==='private') await app.privateMessage(u.message);
+        if (app && u.message.chat.type === 'private') await app.privateMessage(u.message);
         else await binding.handle(u.message);
       }
-    } catch {console.warn('Не удалось обработать событие Telegram.');}
+    } catch {
+      console.warn('Не удалось обработать событие Telegram.');
+    }
   }
 
   while (!stopping.signal.aborted) {
-    if (Date.now()>=nextMenuAttempt) {
-      try { await registerMenu(tg,origin); nextMenuAttempt=Infinity; }
-      catch {
+    if (Date.now() >= nextMenuAttempt) {
+      try {
+        await registerMenu(tg, origin);
+        nextMenuAttempt = Infinity;
+      } catch {
         console.warn('Меню команд временно недоступно. Повтор через 5 минут.');
-        nextMenuAttempt=Date.now()+300000;
+        nextMenuAttempt = Date.now() + 300000;
       }
     }
     let updates;
     try {
-      updates=await tg('getUpdates',{offset,timeout:25,limit:30,allowed_updates:['message','chat_member','callback_query']});
-      lastPoll=Date.now();
+      updates = await tg('getUpdates', {
+        offset,
+        timeout: 25,
+        limit: 30,
+        allowed_updates: ['message', 'chat_member', 'callback_query'],
+      });
+      lastPoll = Date.now();
     } catch {
       console.warn('Telegram временно недоступен. Повтор через 5 секунд.');
       await pause(5000);
@@ -107,13 +129,13 @@ async function main() {
       if (stopping.signal.aborted) break;
       await handle(u);
       if (!app && binding.group) activate();
-      offset=u.update_id+1;
+      offset = u.update_id + 1;
     }
   }
   await job;
-  if (server.listening) await new Promise(resolve=>server.close(resolve));
+  if (server.listening) await new Promise(resolve => server.close(resolve));
 }
-main().catch(()=>{
+main().catch(() => {
   console.error('Не удалось запустить бот. Проверьте настройки, ключ, базу и доступ к Telegram.');
   process.exit(1);
 });

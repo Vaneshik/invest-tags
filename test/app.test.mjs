@@ -1,446 +1,520 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomBytes} from 'node:crypto';
-import {links} from '../src/web/mini.mjs';
-import {vault} from '../src/storage/vault.mjs';
-import {createApp} from '../src/telegram/app.mjs';
-import {commands,registerMenu} from '../src/telegram/menu.mjs';
-import {DAY} from '../src/portfolio/returns.mjs';
-import {AccessError} from '../src/transport.mjs';
-import {web} from '../src/web/server.mjs';
-import {validateBatch} from '../src/portfolio/connections.mjs';
-import {tokenMenu} from '../src/telegram/messages.mjs';
+import { randomBytes } from 'node:crypto';
+import { links } from '../src/web/mini.mjs';
+import { vault } from '../src/storage/vault.mjs';
+import { createApp } from '../src/telegram/app.mjs';
+import { commands, registerMenu } from '../src/telegram/menu.mjs';
+import { DAY } from '../src/portfolio/returns.mjs';
+import { AccessError } from '../src/transport.mjs';
+import { web } from '../src/web/server.mjs';
+import { validateBatch } from '../src/portfolio/connections.mjs';
+import { tokenMenu } from '../src/telegram/messages.mjs';
 
-const A='unit-only-token-A', B='unit-only-token-B', AB='unit-only-token-AB', C='unit-only-token-C';
-const cash=units=>({currency:'rub',units:String(units),nano:0});
+const A = 'unit-only-token-A',
+  B = 'unit-only-token-B',
+  AB = 'unit-only-token-AB',
+  C = 'unit-only-token-C';
+const cash = units => ({ currency: 'rub', units: String(units), nano: 0 });
 
 function fixture(t) {
-  const db=vault(':memory:',randomBytes(32),'-123');
-  t.after(()=>db.close());
-  const pending=links();
-  const messages=[],reads=[],member={status:'member',tag:''},tags=[];
-  const id=91;
-  const scope=new Map([[A,['a']],[B,['b']],[AB,['b','a']],[C,['c']]]);
-  const invalid=new Set();
-  const offline=new Set();
-  const unavailable=new Set();
-  const tg=async (method,params)=>{
+  const db = vault(':memory:', randomBytes(32), '-123');
+  t.after(() => db.close());
+  const pending = links();
+  const messages = [],
+    reads = [],
+    member = { status: 'member', tag: '' },
+    tags = [];
+  const id = 91;
+  const scope = new Map([
+    [A, ['a']],
+    [B, ['b']],
+    [AB, ['b', 'a']],
+    [C, ['c']],
+  ]);
+  const invalid = new Set();
+  const offline = new Set();
+  const unavailable = new Set();
+  const tg = async (method, params) => {
     if (unavailable.has(method)) throw new Error('Temporary service error');
-    if (method==='getChatMember') return {...member};
-    if (method==='getChat') return {title:'Example'};
-    if (method==='setChatMemberTag') {
+    if (method === 'getChatMember') return { ...member };
+    if (method === 'getChat') return { title: 'Example' };
+    if (method === 'setChatMemberTag') {
       tags.push(params.tag);
-      member.tag=params.tag;
+      member.tag = params.tag;
       return true;
     }
-    if (method==='answerCallbackQuery') return true;
-    if (method!=='sendMessage' || params.chat_id!==id) throw new Error('Unexpected public message');
+    if (method === 'answerCallbackQuery') return true;
+    if (method !== 'sendMessage' || params.chat_id !== id) throw new Error('Unexpected public message');
     messages.push(params);
   };
-  const makeClient=token=>async(method,body)=>{
+  const makeClient = token => async (method, body) => {
     if (offline.has(token)) throw new Error('offline');
     if (invalid.has(token)) throw new AccessError();
-    const ids=scope.get(token) ?? [];
-    if (method==='GetAccounts') return {accounts:ids.map(account=>({
-      id:account,type:account==='b'?'ACCOUNT_TYPE_TINKOFF_IIS':'ACCOUNT_TYPE_TINKOFF',
-      accessLevel:'ACCOUNT_ACCESS_LEVEL_READ_ONLY'
-    }))};
-    const account=body.accountId;
+    const ids = scope.get(token) ?? [];
+    if (method === 'GetAccounts')
+      return {
+        accounts: ids.map(account => ({
+          id: account,
+          type: account === 'b' ? 'ACCOUNT_TYPE_TINKOFF_IIS' : 'ACCOUNT_TYPE_TINKOFF',
+          accessLevel: 'ACCOUNT_ACCESS_LEVEL_READ_ONLY',
+        })),
+      };
+    const account = body.accountId;
     assert.ok(ids.includes(account));
-    reads.push({method,account});
-    if (method==='GetPortfolio') {
-      const amount=cash({a:110,b:1030,c:200}[account]);
-      return {totalAmountPortfolio:amount,positions:[
-        {instrumentType:'currency',ticker:'RUB',currentPrice:cash(1),quantity:amount}
-      ]};
+    reads.push({ method, account });
+    if (method === 'GetPortfolio') {
+      const amount = cash({ a: 110, b: 1030, c: 200 }[account]);
+      return {
+        totalAmountPortfolio: amount,
+        positions: [{ instrumentType: 'currency', ticker: 'RUB', currentPrice: cash(1), quantity: amount }],
+      };
     }
-    assert.equal(method,'GetOperationsByCursor');
-    const type='OPERATION_TYPE_'+(account==='a'?'DIVIDEND':'COUPON');
-    const items=account==='c' || (body.operationTypes && !body.operationTypes.includes(type)) ? [] :
-      [{type,id:'reused-across-accounts',date:new Date(Date.now()-DAY).toISOString(),
-        payment:cash(account==='a'?10:30),state:'OPERATION_STATE_EXECUTED'}];
-    return {items,hasNext:false};
+    assert.equal(method, 'GetOperationsByCursor');
+    const type = 'OPERATION_TYPE_' + (account === 'a' ? 'DIVIDEND' : 'COUPON');
+    const items =
+      account === 'c' || (body.operationTypes && !body.operationTypes.includes(type))
+        ? []
+        : [
+            {
+              type,
+              id: 'reused-across-accounts',
+              date: new Date(Date.now() - DAY).toISOString(),
+              payment: cash(account === 'a' ? 10 : 30),
+              state: 'OPERATION_STATE_EXECUTED',
+            },
+          ];
+    return { items, hasNext: false };
   };
-  const app=createApp({db,links:pending,origin:'https://example.test',chatId:'-123',tg,makeClient});
-  const chat={id,type:'private'};
-  const command=text=>app.privateMessage({chat,from:{id},text});
-  const click=data=>app.callback({id:'cb',from:{id},message:{chat},data});
-  const last=()=>messages.at(-1);
-  const buttons=()=>last().reply_markup.inline_keyboard.flat();
-  const getCode=async ref=>(await app.begin(id,ref)).code;
-  const link=async ref=>pending.consume(await getCode(ref)).action;
-  const submit=async(tokens,ref)=>app.connect(id,tokens,await link(ref));
-  const due=()=>{
-    const old=db.get(id);
-    db.put(id,{...old,recalculate:true});
+  const app = createApp({
+    db,
+    links: pending,
+    origin: 'https://example.test',
+    chatId: '-123',
+    tg,
+    makeClient,
+  });
+  const chat = { id, type: 'private' };
+  const command = text => app.privateMessage({ chat, from: { id }, text });
+  const click = data => app.callback({ id: 'cb', from: { id }, message: { chat }, data });
+  const last = () => messages.at(-1);
+  const buttons = () => last().reply_markup.inline_keyboard.flat();
+  const getCode = async ref => (await app.begin(id, ref)).code;
+  const link = async ref => pending.consume(await getCode(ref)).action;
+  const submit = async (tokens, ref) => app.connect(id, tokens, await link(ref));
+  const due = () => {
+    const old = db.get(id);
+    db.put(id, { ...old, recalculate: true });
     return app.update(id);
   };
-  return {id,db,pending,member,app,messages,tags,reads,scope,invalid,offline,unavailable,
-    command,click,last,buttons,getCode,link,submit,due,makeClient};
+  return {
+    id,
+    db,
+    pending,
+    member,
+    app,
+    messages,
+    tags,
+    reads,
+    scope,
+    invalid,
+    offline,
+    unavailable,
+    command,
+    click,
+    last,
+    buttons,
+    getCode,
+    link,
+    submit,
+    due,
+    makeClient,
+  };
 }
 
-test('overlapping credentials use one route and one balance per account in both returns and income',async t=>{
-  const f=fixture(t);
-  const receipt=await f.submit([A,AB,B]);
-  assert.equal(receipt.tokenCount,3);
-  assert.equal(receipt.count,2);
-  assert.equal(receipt.overlap,2);
-  assert.deepEqual(receipt.values,['~+3.64%','~+3.64%']);
-  assert.deepEqual(f.tags,['М+3.6% Г+3.6%']);
-  assert.deepEqual(f.reads.filter(r=>r.method==='GetPortfolio').map(r=>r.account),['a','b']);
-  const data=f.db.get(f.id);
-  assert.deepEqual(data.ids,['a','b']);
-  assert.equal(data.history[0].value,1140);
-  assert.deepEqual(data.history[0].balances,[110,1030]);
-  assert.equal(f.db.credentials(f.id).size,3);
+test('overlapping credentials use one route and one balance per account in both returns and income', async t => {
+  const f = fixture(t);
+  const receipt = await f.submit([A, AB, B]);
+  assert.equal(receipt.tokenCount, 3);
+  assert.equal(receipt.count, 2);
+  assert.equal(receipt.overlap, 2);
+  assert.deepEqual(receipt.values, ['~+3.64%', '~+3.64%']);
+  assert.deepEqual(f.tags, ['М+3.6% Г+3.6%']);
+  assert.deepEqual(
+    f.reads.filter(r => r.method === 'GetPortfolio').map(r => r.account),
+    ['a', 'b']
+  );
+  const data = f.db.get(f.id);
+  assert.deepEqual(data.ids, ['a', 'b']);
+  assert.equal(data.history[0].value, 1140);
+  assert.deepEqual(data.history[0].balances, [110, 1030]);
+  assert.equal(f.db.credentials(f.id).size, 3);
   await f.command('/income');
-  assert.match(f.last().text,/Купоны — 30,00 ₽/);
-  assert.match(f.last().text,/Дивиденды — 10,00 ₽/);
+  assert.match(f.last().text, /Купоны — 30,00 ₽/);
+  assert.match(f.last().text, /Дивиденды — 10,00 ₽/);
   await f.command('/tokens');
-  assert.doesNotMatch(JSON.stringify([f.messages,data,receipt]),/unit-only-token/);
-  assert.ok(f.messages.every(m=>m.protect_content));
-  assert.ok(f.buttons().every(b=>b.web_app || Buffer.byteLength(b.callback_data)<=64));
+  assert.doesNotMatch(JSON.stringify([f.messages, data, receipt]), /unit-only-token/);
+  assert.ok(f.messages.every(m => m.protect_content));
+  assert.ok(f.buttons().every(b => b.web_app || Buffer.byteLength(b.callback_data) <= 64));
 });
 
-test('batch adds atomically, rejects duplicates, keeps active connections after temporary failure',async t=>{
-  const f=fixture(t);
+test('batch adds atomically, rejects duplicates, keeps active connections after temporary failure', async t => {
+  const f = fixture(t);
   await f.submit([A]);
-  const before=f.db.get(f.id);
-  await assert.rejects(f.submit([B,'not-a-token']),{code:'access',index:2});
-  await assert.rejects(f.submit([A]),{code:'existing'});
-  await assert.rejects(f.submit([B,B]),{code:'duplicate',index:2});
+  const before = f.db.get(f.id);
+  await assert.rejects(f.submit([B, 'not-a-token']), { code: 'access', index: 2 });
+  await assert.rejects(f.submit([A]), { code: 'existing' });
+  await assert.rejects(f.submit([B, B]), { code: 'duplicate', index: 2 });
   f.offline.add(B);
-  await assert.rejects(f.submit([B]),{code:'temporary',index:1});
-  assert.deepEqual(f.db.get(f.id),before);
-  assert.deepEqual([...f.db.credentials(f.id).values()],[A]);
+  await assert.rejects(f.submit([B]), { code: 'temporary', index: 1 });
+  assert.deepEqual(f.db.get(f.id), before);
+  assert.deepEqual([...f.db.credentials(f.id).values()], [A]);
   f.offline.clear();
   await f.submit([B]);
-  assert.equal(f.db.get(f.id).ids.length,2);
+  assert.equal(f.db.get(f.id).ids.length, 2);
   await f.submit([C]);
-  assert.deepEqual(f.db.get(f.id).ids,['a','b','c']);
-  assert.deepEqual(f.db.get(f.id).history.map(s=>s.value),[1340]);
+  assert.deepEqual(f.db.get(f.id).ids, ['a', 'b', 'c']);
+  assert.deepEqual(
+    f.db.get(f.id).history.map(s => s.value),
+    [1340]
+  );
 });
 
-test('a revoked redundant token does not affect returns, missing coverage pauses the tag, replacement restores it',async t=>{
-  const f=fixture(t);
-  await f.submit([A,AB]);
+test('a revoked redundant token does not affect returns, missing coverage pauses the tag, replacement restores it', async t => {
+  const f = fixture(t);
+  await f.submit([A, AB]);
   f.invalid.add(A);
   await f.due();
-  assert.equal(f.member.tag,'М+3.6% Г+3.6%');
-  assert.equal(f.db.credentials(f.id).size,1);
+  assert.equal(f.member.tag, 'М+3.6% Г+3.6%');
+  assert.equal(f.db.credentials(f.id).size, 1);
   f.invalid.add(AB);
   await f.due();
-  assert.equal(f.member.tag,'');
-  assert.equal(f.db.get(f.id).paused,true);
-  assert.equal(f.db.credentials(f.id).size,0);
+  assert.equal(f.member.tag, '');
+  assert.equal(f.db.get(f.id).paused, true);
+  assert.equal(f.db.credentials(f.id).size, 0);
   await f.command('/income');
-  assert.match(f.last().text,/Нет доступа/);
+  assert.match(f.last().text, /Нет доступа/);
   f.invalid.delete(AB);
-  const ref=f.db.get(f.id).connections[1].ref;
-  await f.submit([AB],ref);
-  assert.equal(f.member.tag,'М+3.6% Г+3.6%');
-  assert.notEqual(f.db.get(f.id).connections[1].ref,ref);
-  assert.equal(f.db.get(f.id).connections[1].number,2);
-  await f.click('remove:'+ref);
-  assert.match(f.last().text,/Список изменился/);
+  const ref = f.db.get(f.id).connections[1].ref;
+  await f.submit([AB], ref);
+  assert.equal(f.member.tag, 'М+3.6% Г+3.6%');
+  assert.notEqual(f.db.get(f.id).connections[1].ref, ref);
+  assert.equal(f.db.get(f.id).connections[1].number, 2);
+  await f.click('remove:' + ref);
+  assert.match(f.last().text, /Список изменился/);
 });
-test('revoking a unique account prevents both a partial tag and partial income',async t=>{
-  const f=fixture(t);
-  await f.submit([A,B]);
+test('revoking a unique account prevents both a partial tag and partial income', async t => {
+  const f = fixture(t);
+  await f.submit([A, B]);
   f.invalid.add(B);
   await f.click('income');
-  assert.equal(f.member.tag,'');
-  assert.deepEqual([...f.db.credentials(f.id).values()],[A]);
-  assert.match(f.last().text,/Нет доступа/);
+  assert.equal(f.member.tag, '');
+  assert.deepEqual([...f.db.credentials(f.id).values()], [A]);
+  assert.match(f.last().text, /Нет доступа/);
   await f.submit([AB]);
-  assert.equal(f.member.tag,'М+3.6% Г+3.6%');
+  assert.equal(f.member.tag, 'М+3.6% Г+3.6%');
 });
 
-test('single removal requires confirmation, keeps valid history for the subset and clears the final secret',async t=>{
-  const f=fixture(t);
-  await f.submit([A,B]);
-  const data=f.db.get(f.id);
-  const [a,b]=data.connections.map(c=>c.ref);
-  f.db.put(f.id,{...data,history:[{time:Date.now()-30*DAY,value:1100,balances:[100,1000]},...data.history]});
-  await f.click('confirm:'+b);
-  assert.equal(f.db.credentials(f.id).size,2);
-  await f.click('remove:'+b);
+test('single removal requires confirmation, keeps valid history for the subset and clears the final secret', async t => {
+  const f = fixture(t);
+  await f.submit([A, B]);
+  const data = f.db.get(f.id);
+  const [a, b] = data.connections.map(c => c.ref);
+  f.db.put(f.id, {
+    ...data,
+    history: [{ time: Date.now() - 30 * DAY, value: 1100, balances: [100, 1000] }, ...data.history],
+  });
+  await f.click('confirm:' + b);
+  assert.equal(f.db.credentials(f.id).size, 2);
+  await f.click('remove:' + b);
   await f.click(f.buttons()[0].callback_data);
-  assert.deepEqual([...f.db.credentials(f.id).values()],[A]);
-  const result=f.db.get(f.id);
-  assert.equal(result.returns[0],10);
-  assert.deepEqual(result.history[0].balances,[100]);
-  assert.equal(result.estimated[0],false);
-  await f.click('remove:'+a);
+  assert.deepEqual([...f.db.credentials(f.id).values()], [A]);
+  const result = f.db.get(f.id);
+  assert.equal(result.returns[0], 10);
+  assert.deepEqual(result.history[0].balances, [100]);
+  assert.equal(result.estimated[0], false);
+  await f.click('remove:' + a);
   await f.click(f.buttons()[0].callback_data);
-  assert.equal(f.db.credentials(f.id).size,0);
-  assert.equal(f.db.get(f.id),undefined);
-  assert.equal(f.member.tag,'');
+  assert.equal(f.db.credentials(f.id).size, 0);
+  assert.equal(f.db.get(f.id), undefined);
+  assert.equal(f.member.tag, '');
 });
 
-test('an offline broker does not block deletion and cannot publish a stale portfolio',async t=>{
-  const f=fixture(t);
-  await f.submit([A,B]);
-  const ref=f.db.get(f.id).connections[1].ref;
+test('an offline broker does not block deletion and cannot publish a stale portfolio', async t => {
+  const f = fixture(t);
+  await f.submit([A, B]);
+  const ref = f.db.get(f.id).connections[1].ref;
   f.offline.add(A);
-  await f.click('remove:'+ref);
+  await f.click('remove:' + ref);
   await f.click(f.buttons()[0].callback_data);
-  assert.equal(f.member.tag,'');
-  assert.equal(f.db.get(f.id).recalculate,true);
-  assert.deepEqual([...f.db.credentials(f.id).values()],[A]);
+  assert.equal(f.member.tag, '');
+  assert.equal(f.db.get(f.id).recalculate, true);
+  assert.deepEqual([...f.db.credentials(f.id).values()], [A]);
   f.offline.clear();
   await f.app.update(f.id);
-  assert.equal(f.member.tag,'М+10.0% Г+10.0%');
+  assert.equal(f.member.tag, 'М+10.0% Г+10.0%');
   await f.command('/disconnect');
-  const confirm=f.buttons()[0].callback_data;
+  const confirm = f.buttons()[0].callback_data;
   await f.click('home');
   await f.click(confirm);
   assert.ok(f.db.get(f.id));
   await f.command('/disconnect');
   await f.click(f.buttons()[0].callback_data);
-  assert.equal(f.db.credentials(f.id).size,0);
-  assert.equal(f.db.get(f.id),undefined);
+  assert.equal(f.db.credentials(f.id).size, 0);
+  assert.equal(f.db.get(f.id), undefined);
 });
 
-test('membership, links, private callbacks and serialized updates are bound to one user',async t=>{
-  const f=fixture(t);
-  await f.app.privateMessage({chat:{id:-123,type:'group'},from:{id:91},text:'/income'});
-  await f.app.callback({from:{id:10},message:{chat:{id:91,type:'private'}},data:'add'});
-  assert.equal(f.messages.length,0);
-  const action=await f.link();
-  f.member.status='left';
-  await assert.rejects(f.app.connect(f.id,[A],action),{code:'membership'});
-  f.member.status='member';
+test('membership, links, private callbacks and serialized updates are bound to one user', async t => {
+  const f = fixture(t);
+  await f.app.privateMessage({ chat: { id: -123, type: 'group' }, from: { id: 91 }, text: '/income' });
+  await f.app.callback({ from: { id: 10 }, message: { chat: { id: 91, type: 'private' } }, data: 'add' });
+  assert.equal(f.messages.length, 0);
+  const action = await f.link();
+  f.member.status = 'left';
+  await assert.rejects(f.app.connect(f.id, [A], action), { code: 'membership' });
+  f.member.status = 'member';
   await f.submit([A]);
-  const edit=await f.link();
-  const results=await Promise.allSettled([f.app.connect(f.id,[B],edit),f.app.connect(f.id,[C],edit)]);
-  assert.deepEqual(results.map(r=>r.status),['fulfilled','rejected']);
-  assert.equal(results[1].reason.code,'stale');
+  const edit = await f.link();
+  const results = await Promise.allSettled([f.app.connect(f.id, [B], edit), f.app.connect(f.id, [C], edit)]);
+  assert.deepEqual(
+    results.map(r => r.status),
+    ['fulfilled', 'rejected']
+  );
+  assert.equal(results[1].reason.code, 'stale');
   await f.command('/connect');
-  const code=await f.getCode();
+  const code = await f.getCode();
   await f.app.leave(f.id);
-  assert.equal(f.db.get(f.id),undefined);
-  assert.equal(f.pending.peek(code),undefined);
+  assert.equal(f.db.get(f.id), undefined);
+  assert.equal(f.pending.peek(code), undefined);
 });
 
-test('global Telegram command hints and start menu actions are available without BotFather',async t=>{
-  const calls=[];
-  await registerMenu(async (m,b)=>calls.push([m,b]),'https://example.test');
-  assert.equal(calls[0][1].scope.type,'all_private_chats');
-  assert.deepEqual(calls[1][1].menu_button,{type:'web_app',text:'Подключить',web_app:{url:'https://example.test/app'}});
-  const f=fixture(t);
-  for (const {command} of commands) await f.command('/'+command);
+test('global Telegram command hints and start menu actions are available without BotFather', async t => {
+  const calls = [];
+  await registerMenu(async (m, b) => calls.push([m, b]), 'https://example.test');
+  assert.equal(calls[0][1].scope.type, 'all_private_chats');
+  assert.deepEqual(calls[1][1].menu_button, {
+    type: 'web_app',
+    text: 'Подключить',
+    web_app: { url: 'https://example.test/app' },
+  });
+  const f = fixture(t);
+  for (const { command } of commands) await f.command('/' + command);
   await f.command('/start');
-  assert.equal(f.buttons()[0].web_app.url,'https://example.test/app');
+  assert.equal(f.buttons()[0].web_app.url, 'https://example.test/app');
   await f.click('guide');
-  assert.match(f.last().text,/Только чтение/);
+  assert.match(f.last().text, /Только чтение/);
   await f.submit([A]);
   await f.click('home');
-  for(const name of ['income','status','page:0','help'])
-    assert.ok(f.buttons().some(b=>b.callback_data===name));
+  for (const name of ['income', 'status', 'page:0', 'help'])
+    assert.ok(f.buttons().some(b => b.callback_data === name));
   await f.click('status');
-  assert.match(f.last().text,/М\+10.0%/);
-  const entries=Array.from({length:13},(_,i)=>({number:i+1,added:Date.now(),ids:[],ref:String(i)}));
-  assert.match(tokenMenu({connections:entries},2).text,/№13/);
+  assert.match(f.last().text, /М\+10.0%/);
+  const entries = Array.from({ length: 13 }, (_, i) => ({
+    number: i + 1,
+    added: Date.now(),
+    ids: [],
+    ref: String(i),
+  }));
+  assert.match(tokenMenu({ connections: entries }, 2).text, /№13/);
 });
-test('batches are bounded and the profile can grow beyond one batch',async t=>{
-  assert.throws(()=>validateBatch(Array(11).fill(A),'add'),{code:'batch'});
-  const f=fixture(t);
-  const tokens=Array.from({length:12},(_,i)=>'access-unit-'+i);
-  for (const token of tokens) f.scope.set(token,['a']);
-  await f.submit(tokens.slice(0,10));
+test('batches are bounded and the profile can grow beyond one batch', async t => {
+  assert.throws(() => validateBatch(Array(11).fill(A), 'add'), { code: 'batch' });
+  const f = fixture(t);
+  const tokens = Array.from({ length: 12 }, (_, i) => 'access-unit-' + i);
+  for (const token of tokens) f.scope.set(token, ['a']);
+  await f.submit(tokens.slice(0, 10));
   await f.submit(tokens.slice(10));
-  assert.equal(f.db.credentials(f.id).size,12);
-  assert.equal(f.db.get(f.id).ids.length,1);
+  assert.equal(f.db.credentials(f.id).size, 12);
+  assert.equal(f.db.get(f.id).ids.length, 1);
 });
 
-
-
-test('multi-token HTTP to Telegram integration never includes token values in responses or logs',async t=>{
-  const f=fixture(t);
-  const log=[];
-  t.mock.method(console,'warn',(...args)=>log.push(args));
-  const origin='https://example.test';
-  const server=web(origin,f.pending,f.app.connect,'ExampleBot',undefined,{
-    identify:init=>init==='signed-test'?f.id:undefined,begin:f.app.begin});
-  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-  t.after(()=>server.close());
-  const base='http://127.0.0.1:'+server.address().port;
-  const replies=[];
-  async function send(path,code,tokens=[]) {
-    const body=new URLSearchParams(path==='/link'?{init:code}:{code,consent:'yes'});
-    for(const t of tokens) body.append('token',t);
-    const res=await fetch(base+path,{method:'POST',headers:{origin},body});
-    assert.equal(res.headers.get('cache-control'),'no-store, max-age=0');
-    const result=await res.json();
+test('multi-token HTTP to Telegram integration never includes token values in responses or logs', async t => {
+  const f = fixture(t);
+  const log = [];
+  t.mock.method(console, 'warn', (...args) => log.push(args));
+  const origin = 'https://example.test';
+  const server = web(origin, f.pending, f.app.connect, 'ExampleBot', undefined, {
+    identify: init => (init === 'signed-test' ? f.id : undefined),
+    begin: f.app.begin,
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const replies = [];
+  async function send(path, code, tokens = []) {
+    const body = new URLSearchParams(path === '/link' ? { init: code } : { code, consent: 'yes' });
+    for (const t of tokens) body.append('token', t);
+    const res = await fetch(base + path, { method: 'POST', headers: { origin }, body });
+    assert.equal(res.headers.get('cache-control'), 'no-store, max-age=0');
+    const result = await res.json();
     replies.push(result);
     return result;
   }
   await f.command('/connect');
-  assert.ok((await send('/link','unsigned')).error);
-  const session=await send('/link','signed-test');
+  assert.ok((await send('/link', 'unsigned')).error);
+  const session = await send('/link', 'signed-test');
   assert.ok(session.first);
-  assert.equal(session.group,'Example');
-  const code=session.code;
+  assert.equal(session.group, 'Example');
+  const code = session.code;
   replies.pop(); // The one-time code is issued only in the authenticated launch reply.
-  assert.equal((await send('/connect',code,[A,AB])).count,2);
-  assert.ok((await send('/connect',code,[A])).error);
+  assert.equal((await send('/connect', code, [A, AB])).count, 2);
+  assert.ok((await send('/connect', code, [A])).error);
   await f.command('/connect');
   f.offline.add(C);
-  assert.ok((await send('/connect',await f.getCode(),[C])).error);
-  assert.doesNotMatch(JSON.stringify([replies,f.messages,log]),/unit-only-token/);
+  assert.ok((await send('/connect', await f.getCode(), [C])).error);
+  assert.doesNotMatch(JSON.stringify([replies, f.messages, log]), /unit-only-token/);
   assert.ok(!JSON.stringify(replies).includes(code));
-  assert.equal(f.db.credentials(f.id).size,2);
+  assert.equal(f.db.credentials(f.id).size, 2);
 });
 
-test('a reduced account list on a still valid token pauses publication until covered again',async t=>{
-  const f=fixture(t);
+test('a reduced account list on a still valid token pauses publication until covered again', async t => {
+  const f = fixture(t);
   await f.submit([AB]);
-  f.scope.set(AB,['a']);
+  f.scope.set(AB, ['a']);
   await f.due();
   assert.ok(f.db.get(f.id).paused);
-  assert.deepEqual(f.db.get(f.id).connections[0].unavailable,['b']);
-  assert.equal(f.member.tag,'');
+  assert.deepEqual(f.db.get(f.id).connections[0].unavailable, ['b']);
+  assert.equal(f.member.tag, '');
   await f.command('/tokens');
-  assert.match(f.last().text,/доступ сокращён/);
+  assert.match(f.last().text, /доступ сокращён/);
   await f.command('/income');
-  assert.match(f.last().text,/Нет доступа/);
+  assert.match(f.last().text, /Нет доступа/);
   await f.submit([B]);
   assert.ok(!f.db.get(f.id).paused);
-  assert.equal(f.member.tag,'М+3.6% Г+3.6%');
-  f.scope.set(AB,['a','b']);
+  assert.equal(f.member.tag, 'М+3.6% Г+3.6%');
+  f.scope.set(AB, ['a', 'b']);
   await f.due();
-  assert.deepEqual(f.db.get(f.id).connections[0].unavailable,[]);
+  assert.deepEqual(f.db.get(f.id).connections[0].unavailable, []);
 });
 
-test('a paused portfolio checks for restored access at 22:00 Moscow time, not midnight',async t=>{
-  let now=Date.parse('2026-12-11T22:00:00+03:00');
-  t.mock.method(Date,'now',()=>now);
-  const f=fixture(t);
+test('a paused portfolio checks for restored access at 22:00 Moscow time, not midnight', async t => {
+  let now = Date.parse('2026-12-11T22:00:00+03:00');
+  t.mock.method(Date, 'now', () => now);
+  const f = fixture(t);
   await f.submit([AB]);
-  f.scope.set(AB,['a']);
-  now+=DAY;
+  f.scope.set(AB, ['a']);
+  now += DAY;
   await f.app.update(f.id);
-  assert.equal(f.db.get(f.id).paused,true);
-  assert.equal(f.member.tag,'');
-  const pausedAt=now;
-  now+=2*3600000;
+  assert.equal(f.db.get(f.id).paused, true);
+  assert.equal(f.member.tag, '');
+  const pausedAt = now;
+  now += 2 * 3600000;
   await f.app.update(f.id);
-  assert.equal(f.db.get(f.id).checked,pausedAt);
-  f.scope.set(AB,['a','b']);
-  now=pausedAt+DAY-1;
+  assert.equal(f.db.get(f.id).checked, pausedAt);
+  f.scope.set(AB, ['a', 'b']);
+  now = pausedAt + DAY - 1;
   await f.app.update(f.id);
-  assert.equal(f.db.get(f.id).checked,pausedAt);
+  assert.equal(f.db.get(f.id).checked, pausedAt);
   now++;
   await f.app.update(f.id);
-  assert.equal(f.db.get(f.id).checked,now);
+  assert.equal(f.db.get(f.id).checked, now);
   assert.ok(!f.db.get(f.id).paused);
-  assert.equal(f.member.tag,'М+3.6% Г+3.6%');
+  assert.equal(f.member.tag, 'М+3.6% Г+3.6%');
 });
 
-test('confirmation buttons are single-use, independent of the token label',async t=>{
-  const f=fixture(t);
-  await f.submit([A,B]);
-  const ref=f.db.get(f.id).connections[0].ref;
-  await f.click('remove:'+ref);
-  const old=f.buttons()[0].callback_data;
+test('confirmation buttons are single-use, independent of the token label', async t => {
+  const f = fixture(t);
+  await f.submit([A, B]);
+  const ref = f.db.get(f.id).connections[0].ref;
+  await f.click('remove:' + ref);
+  const old = f.buttons()[0].callback_data;
   await f.click('page:0');
-  await f.click('remove:'+ref);
-  assert.notEqual(f.buttons()[0].callback_data,old);
+  await f.click('remove:' + ref);
+  assert.notEqual(f.buttons()[0].callback_data, old);
   await f.click(old);
-  assert.equal(f.db.credentials(f.id).size,2);
+  assert.equal(f.db.credentials(f.id).size, 2);
 });
-test('add and replace use Telegram Mini App buttons without bearer links',async t=>{
-  const f=fixture(t);
+test('add and replace use Telegram Mini App buttons without bearer links', async t => {
+  const f = fixture(t);
   await f.command('/connect');
-  assert.equal(f.buttons()[0].web_app.url,'https://example.test/app');
+  assert.equal(f.buttons()[0].web_app.url, 'https://example.test/app');
   assert.ok(f.last().protect_content);
   assert.ok(!f.last().text.includes('https://'));
   await f.submit([A]);
   await f.command('/tokens');
-  const ref=f.db.get(f.id).connections[0].ref;
-  assert.equal(f.buttons()[0].web_app.url,'https://example.test/app?slot='+ref);
-  assert.equal((await f.app.begin(f.id,ref)).mode,'replace');
-  await assert.rejects(f.app.begin(41,ref),{code:'slot'});
-  f.member.status='administrator';
-  await assert.rejects(f.app.begin(f.id),{code:'membership'});
+  const ref = f.db.get(f.id).connections[0].ref;
+  assert.equal(f.buttons()[0].web_app.url, 'https://example.test/app?slot=' + ref);
+  assert.equal((await f.app.begin(f.id, ref)).mode, 'replace');
+  await assert.rejects(f.app.begin(41, ref), { code: 'slot' });
+  f.member.status = 'administrator';
+  await assert.rejects(f.app.begin(f.id), { code: 'membership' });
 });
 
-test('a Telegram error is visible in the receipt and retried without another bank call',async t=>{
-  const f=fixture(t);
+test('a Telegram error is visible in the receipt and retried without another bank call', async t => {
+  const f = fixture(t);
   f.unavailable.add('setChatMemberTag');
-  const result=await f.submit([A,B]);
-  assert.equal(result.tagPending,true);
-  assert.equal(result.notified,true);
-  assert.equal(f.db.credentials(f.id).size,2);
-  assert.match(f.last().text,/Обновление тега отложено/);
-  const n=f.reads.length;
+  const result = await f.submit([A, B]);
+  assert.equal(result.tagPending, true);
+  assert.equal(result.notified, true);
+  assert.equal(f.db.credentials(f.id).size, 2);
+  assert.match(f.last().text, /Обновление тега отложено/);
+  const n = f.reads.length;
   f.unavailable.clear();
   await f.app.update(f.id);
-  assert.equal(f.db.get(f.id).tagPending,undefined);
-  assert.equal(f.reads.length,n);
-  assert.equal(f.member.tag,'М+3.6% Г+3.6%');
+  assert.equal(f.db.get(f.id).tagPending, undefined);
+  assert.equal(f.reads.length, n);
+  assert.equal(f.member.tag, 'М+3.6% Г+3.6%');
 });
 
-test('promotion clears the published tag locally and demotion restores it',async t=>{
-  const f=fixture(t);
+test('promotion clears the published tag locally and demotion restores it', async t => {
+  const f = fixture(t);
   await f.submit([A]);
-  const history=f.db.get(f.id).history;
-  f.member.status='administrator';
+  const history = f.db.get(f.id).history;
+  f.member.status = 'administrator';
   delete f.member.tag;
   await f.app.update(f.id);
-  assert.equal(f.db.get(f.id).published,'');
-  assert.deepEqual(f.tags,['М+10.0% Г+10.0%']);
-  assert.deepEqual(f.db.get(f.id).history,history);
-  assert.equal(f.db.credentials(f.id).size,1);
+  assert.equal(f.db.get(f.id).published, '');
+  assert.deepEqual(f.tags, ['М+10.0% Г+10.0%']);
+  assert.deepEqual(f.db.get(f.id).history, history);
+  assert.equal(f.db.credentials(f.id).size, 1);
   await f.command('/status');
-  assert.match(f.last().text,/Тег пока не установлен/);
-  f.member.status='member';
+  assert.match(f.last().text, /Тег пока не установлен/);
+  f.member.status = 'member';
   await f.app.update(f.id);
-  assert.equal(f.member.tag,'М+10.0% Г+10.0%');
-  assert.equal(f.db.get(f.id).published,f.member.tag);
+  assert.equal(f.member.tag, 'М+10.0% Г+10.0%');
+  assert.equal(f.db.get(f.id).published, f.member.tag);
 });
 
-test('a pending tag is not retried while the user is a group administrator',async t=>{
-  const f=fixture(t);
+test('a pending tag is not retried while the user is a group administrator', async t => {
+  const f = fixture(t);
   f.unavailable.add('setChatMemberTag');
   await f.submit([A]);
-  assert.equal(f.db.get(f.id).tagPending,true);
+  assert.equal(f.db.get(f.id).tagPending, true);
   f.unavailable.clear();
-  f.member.status='administrator';
+  f.member.status = 'administrator';
   await f.app.update(f.id);
-  assert.equal(f.db.get(f.id).tagPending,undefined);
-  assert.deepEqual(f.tags,[]);
-  f.member.status='member';
+  assert.equal(f.db.get(f.id).tagPending, undefined);
+  assert.deepEqual(f.tags, []);
+  f.member.status = 'member';
   await f.app.update(f.id);
-  assert.equal(f.member.tag,'М+10.0% Г+10.0%');
+  assert.equal(f.member.tag, 'М+10.0% Г+10.0%');
 });
 
-test('disconnect erases secrets before a deferred Telegram action and respects an unrelated tag',async t=>{
-  const f=fixture(t);
+test('disconnect erases secrets before a deferred Telegram action and respects an unrelated tag', async t => {
+  const f = fixture(t);
   await f.submit([A]);
   await f.command('/disconnect');
   f.unavailable.add('getChatMember');
   await f.click(f.buttons()[0].callback_data);
-  assert.equal(f.db.credentials(f.id).size,0);
-  assert.deepEqual(f.db.get(f.id),{removing:true,published:'М+10.0% Г+10.0%'});
-  f.member.tag='Custom';
+  assert.equal(f.db.credentials(f.id).size, 0);
+  assert.deepEqual(f.db.get(f.id), { removing: true, published: 'М+10.0% Г+10.0%' });
+  f.member.tag = 'Custom';
   f.unavailable.clear();
   await f.app.update(f.id);
-  assert.equal(f.member.tag,'Custom');
-  assert.equal(f.db.get(f.id),undefined);
+  assert.equal(f.member.tag, 'Custom');
+  assert.equal(f.db.get(f.id), undefined);
 });
-test('an outage cannot keep an outdated return published indefinitely',async t=>{
-  const f=fixture(t);
+test('an outage cannot keep an outdated return published indefinitely', async t => {
+  const f = fixture(t);
   await f.submit([A]);
-  const data=f.db.get(f.id);
-  data.history[0].time-=2*DAY;
-  f.db.put(f.id,data);
+  const data = f.db.get(f.id);
+  data.history[0].time -= 2 * DAY;
+  f.db.put(f.id, data);
   f.offline.add(A);
   await f.app.update(f.id);
-  assert.equal(f.member.tag,'');
-  assert.equal(f.db.credentials(f.id).size,1);
+  assert.equal(f.member.tag, '');
+  assert.equal(f.db.credentials(f.id).size, 1);
   f.offline.clear();
   await f.app.update(f.id);
-  assert.equal(f.member.tag,'М+10.0% Г+10.0%');
+  assert.equal(f.member.tag, 'М+10.0% Г+10.0%');
 });
