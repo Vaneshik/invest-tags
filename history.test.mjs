@@ -53,7 +53,7 @@ test('first connection uses both historical closes and later prefers actual snap
     const first=await measure(call,{});
     assert.equal(count,2);
     assert.deepEqual(first.estimated,[true,true]);
-    assert.equal(tag(first.returns,first.estimated),'~М+13.3% Г-15.0%');
+    assert.equal(tag(first.returns),'М+13.3% Г-15.0%');
     assert.match(statusText(first),/~\+13.33%/);
     assert.deepEqual(receipt(first).values,['~+13.33%','~-15.00%']);
     const next=await measure(call,{ids:['a'],history:[{time:end-30*DAY,value:340}]});

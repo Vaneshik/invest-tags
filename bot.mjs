@@ -80,7 +80,7 @@ async function update(id) {
 async function publish(id,old,m) {
   if (m.status!=='member') return;
   const fresh=!needsUpdate(old,Date.now()) || Date.now()-old.history.at(-1).time < 26*3600000;
-  const desired=fresh ? tag(old.returns,old.estimated) : '';
+  const desired=fresh ? tag(old.returns) : '';
   if (desired!==old.published || (desired && m.tag!==desired)) {
     await setTag(id,desired);
     old.published=desired;

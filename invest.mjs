@@ -175,10 +175,10 @@ export async function measure(call, old) {
   return {ids,history:[...history,end],returns,estimated:estimated.map((x,i)=>x && returns[i]!=null)};
 }
 
-export function tag(returns,estimated=[]) {
+export function tag(returns) {
   if (returns.every(x => x == null)) return '';
   for (const digits of [1,0]) {
-    const text = (estimated.some(Boolean)?'~':'')+returns.map((x,i) => {
+    const text = returns.map((x,i) => {
       const prefix = i ? 'Г' : 'М';
       if (x == null) return prefix + '—';
       const n = Number(x.toFixed(digits));
