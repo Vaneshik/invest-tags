@@ -2,7 +2,7 @@ import {createServer} from 'node:http';
 import {readFileSync} from 'node:fs';
 import {AccessError} from './invest.mjs';
 
-export function web(origin,links,connect) {
+export function web(origin,links,connect,username) {
   const html = readFileSync(new URL('./index.html',import.meta.url));
   const js = readFileSync(new URL('./link.js',import.meta.url));
   return createServer({requestTimeout:15000},async (req,res) => {
@@ -10,7 +10,7 @@ export function web(origin,links,connect) {
     // no-referrer makes native POST forms send Origin: null, even on this site.
     res.setHeader('Referrer-Policy','same-origin');
     res.setHeader('X-Content-Type-Options','nosniff');
-    res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    res.setHeader('Content-Security-Policy',"default-src 'none'; connect-src 'self'; script-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     function send(status,body,type='text/plain') {
       res.writeHead(status,{'Content-Type':type+'; charset=utf-8'});
       res.end(body);
@@ -32,8 +32,8 @@ export function web(origin,links,connect) {
       if (!/^[!-~]{10,512}$/.test(token) || form.get('consent')!=='yes') return send(400,'Проверьте форму.');
       const id=links.consume(form.get('code'));
       if (!id) return send(410,'Ссылка недействительна. Запросите /connect ещё раз.');
-      await connect(id,token);
-      send(200,'Готово. Закройте окно и проверьте /status у бота.');
+      const {count,stamp,dates,notified}=await connect(id,token);
+      send(200,JSON.stringify({count,stamp,dates,notified,username}),'application/json');
     } catch (e) {
       send(400,e instanceof AccessError ?
         'Нужен отдельный токен только для чтения. Если вы ввели торговый токен, отзовите его в банке. Запросите /connect заново.' :

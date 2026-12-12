@@ -1,7 +1,8 @@
 import {readFileSync} from 'node:fs';
 import {setTimeout as wait} from 'node:timers/promises';
 import {vault,links} from './vault.mjs';
-import {post,client,day,measure,tag,DAY,AccessError} from './invest.mjs';
+import {post,client,day,measure,tag,DAY,AccessError,accounts,income} from './invest.mjs';
+import {confirmConnection,statusText,incomeText} from './messages.mjs';
 import {web} from './web.mjs';
 import {setup} from './setup.mjs';
 import {dirname} from 'node:path';
@@ -24,7 +25,7 @@ function lock(id,work) {
 }
 
 async function tg(method,data) {
-  const reply=await post('https://api.telegram.org/bot'+bot+'/'+method,data,{},45000);
+  const reply=await post('https://api.telegram.org/bot'+bot+'/'+method,data,{},method==='getUpdates'?45000:10000);
   if (!reply.ok) throw new Error('Telegram');
   return reply.result;
 }
@@ -38,6 +39,7 @@ async function connect(id,token) {
     if (db.get(id) || (await member(id)).status!=='member') throw new Error('Unavailable');
     const data=await measure(client(token),{});
     db.put(id,{token,...data,published:''});
+    return confirmConnection(id,data,tell);
   });
 }
 
@@ -97,10 +99,21 @@ async function message(msg) {
   if (command==='/status') {
     const data=db.get(id);
     if (!data || data.removing) return tell(id,'Нет подключения. /connect');
-    const date=new Date(data.history.at(-1).time).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'});
-    const values=data.returns.map((x,i)=>(i?'365':'30')+' дней — '+(x==null?'нет данных':x.toFixed(2)+'%'));
-    return tell(id,['Счетов в расчёте — '+data.ids.length,'Последний снимок '+date+' МСК',...values,
-      'Тег — '+(data.published || 'не установлен')].join('\n'));
+    return tell(id,statusText(data));
+  }
+  if (command==='/income') {
+    const data=db.get(id);
+    if (!data || data.removing) return tell(id,'Нет подключения. /connect');
+    let report;
+    try {
+      const call=client(data.token);
+      const ids=await accounts(call);
+      report=incomeText(await income(call,ids));
+    } catch (e) {
+      return tell(id,e instanceof AccessError ? 'Проверьте доступ токена в Т‑Банке.'
+        : 'Не удалось получить все выплаты. Попробуйте /income позже.');
+    }
+    return tell(id,report);
   }
   if (command==='/connect') {
     if (db.get(id)) return tell(id,'Есть привязка или идёт удаление. /status или /disconnect');
@@ -110,7 +123,7 @@ async function message(msg) {
     return tell(id,'Чат «'+chat.title+'». Тег заменит прежний. Не присылайте токен в Telegram. '+
       'Откройте личную ссылку в течение 10 минут, никому её не пересылайте.\n'+origin+'/#'+pending.issue(id));
   }
-  return tell(id,'/connect — подключить счета\n/status — проверить расчёт\n/disconnect — удалить данные\nНе отправляйте токены в чат.');
+  return tell(id,'/connect — подключить счета\n/status — проверить расчёт\n/income — купоны и дивиденды\n/disconnect — удалить данные\nНе отправляйте токены в чат.');
 }
 
 async function poll(binding,offset=0) {
@@ -159,7 +172,7 @@ async function main() {
   db=vault(DATA_FILE,Buffer.from(secret('key'),'hex'),CHAT_ID);
   for (const id of db.ids()) db.get(id);
   if (!(await member(me.id)).can_manage_tags) throw new Error('Tags');
-  web(origin,pending,connect).listen(8080);
+  web(origin,pending,connect,me.username).listen(8080);
   console.log('Invest Tags запущен.');
   await Promise.all([schedule(),poll(binding,offset)]);
 }

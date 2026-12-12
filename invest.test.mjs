@@ -3,7 +3,8 @@ import {tmpdir} from 'node:os';
 import {mkdtempSync,readFileSync,unlinkSync,rmdirSync} from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {accounts,AccessError,measure,tag,flows,dietz,DAY} from './invest.mjs';
+import {accounts,AccessError,measure,tag,flows,dietz,DAY,income} from './invest.mjs';
+import {incomeText,confirmConnection,statusText} from './messages.mjs';
 import {links,vault} from './vault.mjs';
 import {web} from './web.mjs';
 import {randomBytes} from 'node:crypto';
@@ -78,7 +79,12 @@ test('encrypted storage survives restart, rejects a different key or chat, delet
 test('one-time form enforces origin, consent and no token reflection',async t=>{
   const pending=links(), origin='https://example.org';
   const calls=[];
-  const server=web(origin,pending,(...args)=>calls.push(args));
+  const notifications=[];
+  const server=web(origin,pending,async (id,token)=>{
+    calls.push([id,token]);
+    return confirmConnection(id,{ids:['account-id'],history:[{time:0}]},
+      async (target,text)=>notifications.push({target,text}));
+  },'ExampleBot');
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(()=>server.close());
   const code=pending.issue(12);
@@ -96,7 +102,54 @@ test('one-time form enforces origin, consent and no token reflection',async t=>{
   assert.equal((await send(origin,'no')).status,400);
   const res=await send(origin,'yes','application/x-www-form-urlencoded; charset=UTF-8');
   assert.equal(res.status,200);
-  assert.ok(!(await res.text()).includes('fake-token-only'));
+  const receipt=await res.json();
+  assert.equal(receipt.notified,true);
+  assert.equal(receipt.count,1);
+  assert.equal(receipt.username,'ExampleBot');
+  assert.doesNotMatch(JSON.stringify([receipt,notifications]),/fake-token-only|account-id/);
   assert.equal((await send(origin)).status,410);
   assert.deepEqual(calls,[[12,'fake-token-only']]);
+  assert.equal(notifications.length,1);
+  assert.equal(notifications[0].target,12);
+  assert.match(notifications[0].text,/подключены/);
+});
+
+test('Telegram failure does not invalidate a completed link, dates use Moscow time',async()=>{
+  const data={ids:['a'],history:[{time:Date.parse('2026-12-11T22:30:00Z')}],returns:[null,null]};
+  const result=await confirmConnection(1,data,async()=>{throw new Error('offline')});
+  assert.equal(result.notified,false);
+  assert.deepEqual(result.dates,['11.01.2027','12.12.2027']);
+  assert.match(statusText(data),/копим историю до 11.01.2027/);
+});
+
+const op=(id,type,units,time,currency='rub')=>({
+  id,type:'OPERATION_TYPE_'+type,state:'OPERATION_STATE_EXECUTED',
+  date:new Date(time).toISOString(),payment:{...money(units),currency}
+});
+test('income totals preserve currencies, corrections, account boundaries and cursor overlap',async()=>{
+  const now=400*DAY;
+  const call=async (_,b)=>{
+    assert.deepEqual(b.operationTypes,['OPERATION_TYPE_COUPON','OPERATION_TYPE_DIVIDEND','OPERATION_TYPE_DIV_EXT']);
+    if(b.accountId==='b') return {items:[op('1','COUPON',5,now)],hasNext:false};
+    if(!b.cursor) return {items:[op('1','COUPON',10,now-DAY)],hasNext:true,nextCursor:'2'};
+    return {items:[op('1','COUPON',10,now-DAY),op('2','DIVIDEND',3,now-30*DAY,'usd'),
+      op('3','COUPON',-1,now),op('4','DIV_EXT',-2,now),op('5','COUPON',1,now-365*DAY),
+      {...op('6','DIVIDEND',20,now),state:'OPERATION_STATE_CANCELED'},
+      {...op('7','DIVIDEND',1,now),payment:{...money(1),nano:250000000}}
+    ],hasNext:false};
+  };
+  const result=await income(call,['a','b'],now);
+  assert.deepEqual(result[0].totals,{COUPON:{RUB:14000000000n},DIV_EXT:{RUB:2000000000n},DIVIDEND:{RUB:1250000000n}});
+  assert.equal(result[1].totals.DIVIDEND.USD,3000000000n);
+  assert.equal(result[1].totals.COUPON.RUB,14000000000n);
+  assert.match(incomeText(result),/14,00 ₽/);
+});
+test('count ordinary payouts once via portfolio value, adjust card distributions and withdrawals',async()=>{
+  const call=async (_,b)=>({hasNext:false,items:[
+    op('a','COUPON',10,1),op('b','DIVIDEND',5,1),op('c','DIVIDEND_TAX',-1,2),
+    op('d','DIV_EXT',-4,10),op('e','OUTPUT',-5,10)
+  ].filter(x=>b.operationTypes.includes(x.type))});
+  const movements=await flows(call,['a'],0,10);
+  assert.deepEqual(movements.map(m=>m.amount),[-4,-5]);
+  assert.equal(dietz({time:0,value:100},{time:10,value:109},movements),18);
 });

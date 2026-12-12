@@ -1,5 +1,6 @@
 *
 !bot.mjs
+!messages.mjs
 !setup.mjs
 !invest.mjs
 !vault.mjs
