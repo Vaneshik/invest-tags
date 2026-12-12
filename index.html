@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Invest Tags · Привязка</title>
+<style>
+*{box-sizing:border-box}body{background:#101b22;color:#eaf1f4;margin:0;font:17px/1.5 system-ui}
+main{width:min(92%,480px);margin:7vh auto;padding:24px}b{color:#66e2b2}h1{line-height:1.13}
+p{color:#c3d1db}button,input[type=password]{width:100%;font:inherit;border:0;border-radius:12px;padding:14px;margin:12px 0}
+button{background:#66e2b2;color:#13262c;font-weight:bold;cursor:pointer}label{display:block}small{color:#afbfcb}
+</style>
+<main><b>INVEST TAGS / Т‑Инвестиции</b>
+<h1>Доходность в теге чата</h1>
+<p>Бот покажет участникам чата проценты за 30 и 365 дней, когда накопится история. Он сможет заменить ваш текущий тег.</p>
+<p>Создайте отдельный токен «Только чтение» для всех нужных счетов. Оператор сервера технически может прочитать токен, портфель и операции. Подключайтесь, только если доверяете ему.</p>
+<form method="post" action="/connect">
+<label>Токен только для чтения
+<input type="password" name="token" autocomplete="off" required maxlength="512"></label>
+<input type="hidden" name="code">
+<label><input type="checkbox" required name="consent" value="yes"> Разрешаю хранить токен и публиковать проценты в этом чате.</label>
+<button disabled>Подключить счета</button></form>
+<small>Отключение через /disconnect в личке бота. Для отзыва токена удалите его в Т‑Банке.</small></main>
+<script src="/link.js"></script></html>

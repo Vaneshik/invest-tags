@@ -1,0 +1,7 @@
+{$DOMAIN} {
+  header Strict-Transport-Security "max-age=31536000"
+  request_body {
+    max_size 4KB
+  }
+  reverse_proxy bot:8080
+}

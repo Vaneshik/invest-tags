@@ -1,0 +1,122 @@
+export const DAY = 86400000;
+export const day = t => Math.floor((t + 3 * 3600000) / DAY);
+export class AccessError extends Error {}
+
+export async function post(url, body, headers = {}, timeout = 20000) {
+  const response = await fetch(url, {
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeout),
+    headers: {'Content-Type':'application/json', ...headers},
+    body: JSON.stringify(body)
+  });
+  if (response.status === 401 && headers.Authorization) throw new AccessError();
+  if (!response.ok) throw new Error('HTTP ' + response.status);
+  return response.json();
+}
+
+export function client(token) {
+  return async (method, body) => {
+    const service = method === 'GetAccounts' ? 'UsersService' : 'OperationsService';
+    return post('https://invest-public-api.tbank.ru/rest/tinkoff.public.invest.api.contract.v1.'
+      + service + '/' + method, body, {Authorization:'Bearer ' + token});
+  };
+}
+
+export async function accounts(call) {
+  const {accounts} = await call('GetAccounts', {status:'ACCOUNT_STATUS_OPEN'});
+  if (!accounts?.length || accounts.some(a => !a.id ||
+      a.accessLevel !== 'ACCOUNT_ACCESS_LEVEL_READ_ONLY')) throw new AccessError();
+  const ids = accounts.filter(a => ['ACCOUNT_TYPE_TINKOFF','ACCOUNT_TYPE_TINKOFF_IIS'].includes(a.type))
+    .map(a => a.id).sort();
+  if (!ids.length || new Set(ids).size !== ids.length) throw new AccessError();
+  return ids;
+}
+
+function rub(m) {
+  if (m?.currency?.toLowerCase() !== 'rub' || !/^-?\d+$/.test(m.units)
+    || !Number.isInteger(m.nano ?? 0)) throw new Error('Invalid money');
+  return Number(m.units) + (m.nano ?? 0) / 1e9;
+}
+
+export async function snapshot(call, ids) {
+  let value = 0;
+  for (const accountId of ids) {
+    value += rub((await call('GetPortfolio',{accountId,currency:'RUB'})).totalAmountPortfolio);
+  }
+  return {time:Date.now(), value};
+}
+
+const inputs = ['INPUT','INPUT_SWIFT','INPUT_ACQUIRING','INP_MULTI'];
+const outputs = ['OUTPUT','OUTPUT_SWIFT','OUTPUT_ACQUIRING','OUT_MULTI'];
+const uncertain = ['INPUT_SECURITIES','OUTPUT_SECURITIES','TRANS_IIS_BS','TRANS_BS_BS',
+  'BUY_CARD','SELL_CARD','OTHER','UNSPECIFIED'];
+const operationTypes = [...inputs,...outputs,...uncertain].map(x => 'OPERATION_TYPE_' + x);
+
+export async function flows(call, ids, from, to) {
+  const result = [];
+  for (const accountId of ids) {
+    let cursor = '';
+    const seen = new Set();
+    do {
+      if (seen.has(cursor) || seen.size >= 100) throw new Error('Pagination');
+      seen.add(cursor);
+      const page = await call('GetOperationsByCursor', {
+        accountId, from:new Date(from).toISOString(), to:new Date(to).toISOString(),
+        cursor, limit:100, state:'OPERATION_STATE_EXECUTED', operationTypes,
+        withoutTrades:true
+      });
+      if (!Array.isArray(page.items) || typeof page.hasNext !== 'boolean') throw new Error('Page');
+      for (const op of page.items) {
+        const time = Date.parse(op.date);
+        if (!Number.isFinite(time)) throw new Error('Date');
+        if (time <= from || time > to) continue;
+        const kind = op.type?.replace(/^OPERATION_TYPE_/, '');
+        const sign = inputs.includes(kind) ? 1 : outputs.includes(kind) ? -1 : 0;
+        const amount = sign && op.payment?.currency?.toLowerCase() === 'rub'
+          ? sign * Math.abs(rub(op.payment)) : null;
+        result.push({time,amount});
+      }
+      if (page.hasNext && !page.nextCursor) throw new Error('Cursor');
+      cursor = page.hasNext ? page.nextCursor : '';
+    } while (cursor);
+  }
+  return result;
+}
+
+// Modified Dietz across the combined portfolio, with time-weighted cash flows.
+export function dietz(start, end, operations) {
+  if (!start || end.time <= start.time) return null;
+  let net = 0, capital = start.value;
+  for (const {time,amount} of operations) {
+    if (time <= start.time || time > end.time) continue;
+    if (!Number.isFinite(amount)) return null;
+    net += amount;
+    capital += amount * (end.time - time) / (end.time - start.time);
+  }
+  const pct = 100 * (end.value - start.value - net) / capital;
+  return capital > 0 && Number.isFinite(pct) ? pct : null;
+}
+
+export async function measure(call, old) {
+  const ids = await accounts(call);
+  const end = await snapshot(call, ids);
+  const history = JSON.stringify(old.ids) === JSON.stringify(ids)
+    ? old.history.filter(s => day(s.time) >= day(end.time)-365 && day(s.time) < day(end.time)) : [];
+  const starts = [30,365].map(n => history.find(s => day(end.time)-day(s.time) === n));
+  const first = starts[1] ?? starts[0];
+  const ops = first ? await flows(call, ids, first.time, end.time) : [];
+  return {ids,history:[...history,end],returns:starts.map(s => dietz(s,end,ops))};
+}
+
+export function tag(returns) {
+  if (returns.every(x => x == null)) return '';
+  for (const digits of [1,0]) {
+    const text = returns.map((x,i) => {
+      const prefix = i ? 'Г' : 'М';
+      if (x == null) return prefix + '—';
+      const n = Number(x.toFixed(digits));
+      return prefix + (n < 0 ? '' : '+') + n.toFixed(digits) + '%';
+    }).join(' ');
+    if (text.length <= 16) return text;
+  }
+  return '';
+}

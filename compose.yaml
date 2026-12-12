@@ -1,0 +1,30 @@
+services:
+  bot:
+    build: .
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN}
+      CHAT_ID: ${CHAT_ID:?Set CHAT_ID}
+    volumes:
+      - database:/data
+    secrets: [telegram, key]
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+volumes:
+  database:
+  certificates:
+secrets:
+  telegram:
+    file: ./secrets/telegram
+  key:
+    file: ./secrets/key
