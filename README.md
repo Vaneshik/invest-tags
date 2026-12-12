@@ -2,8 +2,8 @@
 
 Бот показывает доходность за 30 и 365 дней в теге участника Telegram-группы — `М-2.4% Г+18.7%`.
 
-1. Направь домен на сервер. На своём [HTTPS-прокси](docs/deploy.md) передавай все запросы с `https://tags.example.org` на `http://127.0.0.1:18743`.
-2. На сервере с Linux, Git и Docker Compose выполни команды от `root`.
+1. Направь домен на сервер и настрой [HTTPS-прокси](docs/deploy.md#https). Адрес бота на этом же сервере — `http://127.0.0.1:18743`.
+2. На Linux-сервере с Git, Docker 28+ и Compose скачай проект от `root`.
 
    ```bash
    git clone https://github.com/Vaneshik/invest-tags.git
