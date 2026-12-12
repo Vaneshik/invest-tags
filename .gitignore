@@ -30,3 +30,7 @@ read-only.txt
 pre-v2/
 *.dump
 *.tgz
+/acme/
+/tls/
+*.csr
+*.srl

@@ -3,10 +3,11 @@ set -eu
 cd -- "$(dirname -- "$0")/.."
 image="$1"
 
-# Check both configurations without starting a stack or accessing any live secrets.
+# Check all configurations without starting a stack or accessing any live secrets.
 DOMAIN=tags.example.org OWNER_ID=123 docker compose -f compose.yaml config -q
 export DOMAIN=192.168.10.10 LAN_CIDR=192.168.10.0/24
 docker compose -f compose.yaml -f compose.lan.yaml config -q
+DOMAIN=tags.example.org LAN_IP=192.168.10.10 docker compose -f compose.yaml -f compose.lan-tls.yaml config -q
 caddy=$(docker compose -f compose.yaml config --images | grep '^caddy:')
 for file in Caddyfile Caddyfile.lan; do
   host=tags.example.org
@@ -16,6 +17,20 @@ for file in Caddyfile Caddyfile.lan; do
     -v "$PWD/$file:/etc/caddy/Caddyfile:ro" "$caddy" \
     caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 done
+# Test the externally issued certificate branch with an ephemeral key pair.
+(
+  umask 077
+  scratch=$(mktemp -d)
+  trap 'rm -f -- "$scratch/local.crt" "$scratch/local.key"; rmdir -- "$scratch"' EXIT
+  "${OPENSSL:-openssl}" req -new -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+    -nodes -days 60 -subj /CN=tags.example.org -addext subjectAltName=DNS:tags.example.org \
+    -keyout "$scratch/local.key" -out "$scratch/local.crt"
+  docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+    --tmpfs /data:rw,noexec,nosuid,nodev,size=8m -e DOMAIN=tags.example.org -e LAN_CIDR \
+    -e LAN_TLS="/scratch/local.crt /scratch/local.key" -v "$scratch:/scratch:ro" \
+    -v "$PWD/Caddyfile.lan:/etc/caddy/Caddyfile:ro" "$caddy" \
+    caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+)
 # Anonymous volume and fresh in-memory key. No host files are mounted.
 docker run -i --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
   -v /data "$image" node --disable-sigusr1 --disable-proto=throw --input-type=module <<'JS'
