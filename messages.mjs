@@ -85,7 +85,7 @@ export function tokenMenu(data,page=0) {
   const pages=Math.max(1,Math.ceil(entries.length/pageSize));
   const current=Math.min(pages-1,Math.max(0,page));
   const lines=entries.length?['Подключённые токены',...summary(data)]:
-    ['Пока нет подключённых токенов. Добавьте первый по защищённой ссылке.'];
+    ['Пока нет подключённых токенов. Добавьте первый в мини-приложении.'];
   const keyboard=[];
   for (const c of entries.slice(current*pageSize,(current+1)*pageSize)) {
     const name='№'+c.number;

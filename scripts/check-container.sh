@@ -44,7 +44,7 @@ const server=web('https://tags.example.org',null,null,'ExampleBot');
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const base='http://127.0.0.1:'+server.address().port;
 assert.equal(await (await fetch(base+'/healthz')).text(),'ok');
-for(const asset of ['/','/link.js','/theme.css','/mark.svg']) assert.equal((await fetch(base+asset)).status,200);
+for(const asset of ['/','/app','/link.js','/theme.css','/mark.svg']) assert.equal((await fetch(base+asset)).status,200);
 server.close();
 console.log('Container checks passed.');
 JS

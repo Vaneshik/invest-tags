@@ -148,8 +148,8 @@ export function vault(path,key,chat) {
   };
 }
 
-// A link grants one specific operation in the issuing user's profile. Only
-// the digest lives in memory. Issuing another link invalidates the first.
+// An authenticated Mini App session grants one operation on one profile.
+// Only the digest lives in memory. A new launch invalidates the previous form.
 export function links(now=Date.now) {
   const byUser=new Map(), byDigest=new Map();
   const hash=s=>createHash('sha256').update(s).digest('hex');

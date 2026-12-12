@@ -17,7 +17,7 @@ https://{$DOMAIN} {
 	}
 	@site {
 		remote_ip {$LAN_CIDR}
-		path / /link /connect /mark.svg /link.js /theme.css
+		path / /app /link /connect /mark.svg /link.js /theme.css
 	}
 	handle @site {
 		reverse_proxy bot:8080

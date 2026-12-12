@@ -1,4 +1,5 @@
 import {counts} from './messages.mjs';
+import {miniURL} from './mini.mjs';
 
 export const commands=[
   ['start','Главное меню'],
@@ -10,10 +11,16 @@ export const commands=[
   ['disconnect','Отключить все счета и удалить историю']
 ].map(([command,description])=>({command,description}));
 
-export async function registerMenu(tg) {
+export async function registerMenu(tg,origin) {
   const scope={type:'all_private_chats'};
   await tg('setMyCommands',{scope,commands});
-  await tg('setChatMenuButton',{menu_button:{type:'commands'}});
+  try {
+    await tg('setChatMenuButton',{menu_button:{type:'web_app',text:'Подключить',web_app:{url:miniURL(origin)}}});
+  } catch (e) {
+    if (e.status!==400) throw e;
+    await tg('setChatMenuButton',{menu_button:{type:'commands'}});
+    console.warn('Telegram отклонил адрес мини-приложения. Проверьте DOMAIN и HTTPS.');
+  }
 }
 
 export const button=(text,callback_data)=>({text,callback_data});
@@ -30,7 +37,7 @@ export function home(data) {
       'М — последние 30 дней, Г — последние 365 дней.',
       '',
       'Создайте токен Т‑Инвестиций только для чтения. Можно использовать отдельный токен для каждого счёта.',
-      'Вводите токены только на сайте по личной ссылке.'].join('\n'),
+      'Вставляйте токены только в мини-приложение. Не отправляйте их в чат.'].join('\n'),
     keyboard:[[button('Подключить счета','add')],guide,[button('Как это работает?','help')]]
   };
   const n=counts(data);
@@ -45,18 +52,18 @@ export function home(data) {
 export const guides={
   help:{
     text:['Как пользоваться ботом','',
-      '1. Откройте /connect и введите один или несколько токенов на сайте.',
+      '1. Нажмите «Подключить» или откройте /connect и введите токены в мини-приложении.',
       '2. В /status проверьте, сколько счетов подключено и какой тег видит группа.',
       '3. В /tokens можно добавить, заменить или убрать отдельный токен.',
       '',
-      'Ссылка действует 10 минут. Если она истекла, запросите /connect ещё раз.',
+      'Форма действует 10 минут. Если время вышло, закройте и откройте её снова.',
       'Обычные теги доступны только участникам без прав администратора.'].join('\n'),
     keyboard:[guide,[button('Как считаем','method'),button('Данные и доступ','privacy')],homeRow]
   },
   guide:{
     text:['Как получить токен','','1. На сайте Т‑Банка откройте настройки профиля Т‑Инвестиций и раздел API.',
       '2. Выберите «Только чтение» и нужный счёт. Можно выпустить токен на все счета.',
-      '3. Скопируйте токен на сайт подключения. Каждый токен вводите в отдельное поле.',
+      '3. Вставьте токен в мини-приложение. Каждый токен вводите в отдельное поле.',
       '','Не присылайте токен в этот чат. Если отправили, отзовите его в банке.'].join('\n'),
     keyboard:[[{text:'Инструкция Т‑Банка ↗',url:'https://developer.tbank.ru/invest/intro/intro/token'}],
       [button('Перейти к подключению','add')],homeRow]

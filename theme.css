@@ -16,7 +16,18 @@ header .wrap,nav,.brand,.field,.consent{display:flex;align-items:center}
 header .wrap{min-height:60px;justify-content:space-between}
 .brand{font:900 32px/1 "Arial Black","Segoe UI",sans-serif;letter-spacing:-1.6px;color:#fff}
 .brand span{color:#ed003f}
-.brand img{margin-left:5px}
+.brand span{margin-left:1px}
+#duck{height:46px;width:50px;display:grid;place-items:center;margin-left:4px;position:relative}
+#duck img{display:block}
+#duck.quack img{animation:quack .62s steps(6)}
+#duck.quack::after{
+  content:"кря!";position:absolute;top:83%;left:56%;background:var(--yellow);color:#101f27;
+  border:2px solid #101f27;padding:4px 7px;font:700 13px/1 monospace;letter-spacing:0;transform:rotate(-5deg)
+}
+@keyframes quack{30%{transform:translateY(-5px) rotate(10deg)}70%{transform:rotate(-10deg)}}
+@keyframes swim{to{transform:translateY(-5px) rotate(-5deg)}}
+.swimming{animation:swim .7s steps(6) infinite alternate;margin:0 0 18px;display:block}
+@media(prefers-reduced-motion:reduce){.swimming,#duck.quack img{animation:none}}
 nav{gap:26px}
 nav button{color:#c7cdd0;font-weight:600;min-height:44px}
 nav button:hover{color:#fff}
@@ -66,7 +77,8 @@ dialog ol{padding-left:22px}
   .wrap{width:90%}
   header .wrap{min-height:54px}
   .brand{font-size:22px;letter-spacing:-1px}
-  .brand img{width:22px;height:22px;margin-left:3px}
+  .brand img{width:35px;height:30px}
+  #duck{width:39px;margin-left:1px}
   nav{gap:16px}nav button{font-size:14px}
   main{padding:30px 0}
   h1{font-size:24px;margin-bottom:13px}
@@ -76,12 +88,27 @@ dialog ol{padding-left:22px}
   .extra,#limit{margin-left:0}
   .extra,.remove{min-height:38px}
   .note,form .note{margin:0 0 18px}
-  .primary{min-height:44px;padding:10px 24px}
+  .primary{width:100%;text-align:center;min-height:46px;padding:11px 24px;font-weight:650}
   th,td{padding:8px 4px;font-size:15px}
   dialog{padding:22px}
 }
 @media(max-width:360px){
-  .brand{font-size:19px}
+  .brand{font-size:18px}
+  .brand img{width:30px;height:25px}#duck{width:32px}
   td#tag{font-size:14px}
   nav{gap:11px}nav button{font-size:13px}
 }
+header{padding-top:env(safe-area-inset-top)}
+main{padding-bottom:calc(40px + env(safe-area-inset-bottom))}
+#group{overflow-wrap:anywhere}
+.consent span{min-width:0}
+[data-tone=dark]{color-scheme:dark;--link:#7cbff8;--yellow:#f6dd74}
+[data-tone=dark] body,[data-tone=dark] dialog{background:#121c22;color:#eef3f6}
+[data-tone=dark] header{background:#0b141a;border-bottom:1px solid #31434d}
+[data-tone=dark] .field input{background:#192930;border-color:#516571;color:#f5fafc}
+[data-tone=dark] .note,[data-tone=dark] small,[data-tone=dark] .dismiss{color:#acbdc6}
+[data-tone=dark] table tr th,[data-tone=dark] table tr td{border-color:#364851}
+[data-tone=dark] td.positive{color:#75d8aa}
+[data-tone=dark] td.negative,[data-tone=dark] #warning{color:#ff8798}
+[data-tone=dark] .consent input{accent-color:var(--yellow)}
+[data-tone=dark] .field input:focus{border-color:var(--link);outline-color:var(--link)}

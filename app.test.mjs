@@ -66,12 +66,8 @@ function fixture(t) {
   const click=data=>app.callback({id:'cb',from:{id},message:{chat},data});
   const last=()=>messages.at(-1);
   const buttons=()=>last().reply_markup.inline_keyboard.flat();
-  const getCode=()=>new URL(buttons()[0].url).hash.slice(1);
-  const link=async (ref)=>{
-    if (ref) await click('replace:'+ref);
-    else await command('/connect');
-    return pending.consume(getCode()).action;
-  };
+  const getCode=async ref=>(await app.begin(id,ref)).code;
+  const link=async ref=>pending.consume(await getCode(ref)).action;
   const submit=async(tokens,ref)=>app.connect(id,tokens,await link(ref));
   const due=()=>{
     const old=db.get(id);
@@ -102,7 +98,7 @@ test('overlapping credentials use one route and one balance per account in both 
   await f.command('/tokens');
   assert.doesNotMatch(JSON.stringify([f.messages,data,receipt]),/unit-only-token/);
   assert.ok(f.messages.every(m=>m.protect_content));
-  assert.ok(f.buttons().every(b=>Buffer.byteLength(b.callback_data)<=64));
+  assert.ok(f.buttons().every(b=>b.web_app || Buffer.byteLength(b.callback_data)<=64));
 });
 
 test('batch adds atomically, rejects duplicates, keeps active connections after temporary failure',async t=>{
@@ -220,7 +216,7 @@ test('membership, links, private callbacks and serialized updates are bound to o
   assert.deepEqual(results.map(r=>r.status),['fulfilled','rejected']);
   assert.equal(results[1].reason.code,'stale');
   await f.command('/connect');
-  const code=f.getCode();
+  const code=await f.getCode();
   await f.app.leave(f.id);
   assert.equal(f.db.get(f.id),undefined);
   assert.equal(f.pending.peek(code),undefined);
@@ -228,18 +224,18 @@ test('membership, links, private callbacks and serialized updates are bound to o
 
 test('global Telegram command hints and start menu actions are available without BotFather',async t=>{
   const calls=[];
-  await registerMenu(async (m,b)=>calls.push([m,b]));
+  await registerMenu(async (m,b)=>calls.push([m,b]),'https://example.test');
   assert.equal(calls[0][1].scope.type,'all_private_chats');
-  assert.deepEqual(calls[1][1].menu_button,{type:'commands'});
+  assert.deepEqual(calls[1][1].menu_button,{type:'web_app',text:'Подключить',web_app:{url:'https://example.test/app'}});
   const f=fixture(t);
   for (const {command} of commands) await f.command('/'+command);
   await f.command('/start');
-  assert.equal(f.buttons()[0].callback_data,'add');
+  assert.equal(f.buttons()[0].web_app.url,'https://example.test/app');
   await f.click('guide');
   assert.match(f.last().text,/Только чтение/);
   await f.submit([A]);
   await f.click('home');
-  for(const name of ['income','status','page:0','add','help'])
+  for(const name of ['income','status','page:0','help'])
     assert.ok(f.buttons().some(b=>b.callback_data===name));
   await f.click('status');
   assert.match(f.last().text,/М\+10.0%/);
@@ -283,13 +279,14 @@ test('multi-token HTTP to Telegram integration never includes token values in re
   const log=[];
   t.mock.method(console,'warn',(...args)=>log.push(args));
   const origin='https://example.test';
-  const server=web(origin,f.pending,f.app.connect,'ExampleBot');
+  const server=web(origin,f.pending,f.app.connect,'ExampleBot',undefined,{
+    identify:init=>init==='signed-test'?f.id:undefined,begin:f.app.begin});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(()=>server.close());
   const base='http://127.0.0.1:'+server.address().port;
   const replies=[];
   async function send(path,code,tokens=[]) {
-    const body=new URLSearchParams({code,consent:'yes'});
+    const body=new URLSearchParams(path==='/link'?{init:code}:{code,consent:'yes'});
     for(const t of tokens) body.append('token',t);
     const res=await fetch(base+path,{method:'POST',headers:{origin},body});
     assert.equal(res.headers.get('cache-control'),'no-store, max-age=0');
@@ -298,13 +295,17 @@ test('multi-token HTTP to Telegram integration never includes token values in re
     return result;
   }
   await f.command('/connect');
-  const code=f.getCode();
-  assert.ok((await send('/link',code)).first);
+  assert.ok((await send('/link','unsigned')).error);
+  const session=await send('/link','signed-test');
+  assert.ok(session.first);
+  assert.equal(session.group,'Example');
+  const code=session.code;
+  replies.pop(); // The one-time code is issued only in the authenticated launch reply.
   assert.equal((await send('/connect',code,[A,AB])).count,2);
   assert.ok((await send('/connect',code,[A])).error);
   await f.command('/connect');
   f.offline.add(C);
-  assert.ok((await send('/connect',f.getCode(),[C])).error);
+  assert.ok((await send('/connect',await f.getCode(),[C])).error);
   assert.doesNotMatch(JSON.stringify([replies,f.messages,log]),/unit-only-token/);
   assert.ok(!JSON.stringify(replies).includes(code));
   assert.equal(f.db.credentials(f.id).size,2);
@@ -341,23 +342,20 @@ test('confirmation buttons are single-use, independent of the token label',async
   await f.click(old);
   assert.equal(f.db.credentials(f.id).size,2);
 });
-test('LAN link is usable as protected text if Telegram refuses the IP URL button',async t=>{
-  const db=vault(':memory:',randomBytes(32),'-1');
-  t.after(()=>db.close());
-  const pending=links(), origin='https://192.168.10.10';
-  let received;
-  const tg=async (method,params)=>{
-    if (method==='getChatMember') return {status:'member'};
-    if (method==='getChat') return {title:'Test'};
-    if (params.reply_markup.inline_keyboard[0][0].url) throw Object.assign(new Error(),{status:400});
-    received=params;
-  };
-  const app=createApp({db,links:pending,origin,chatId:'-1',tg});
-  await app.privateMessage({chat:{id:5,type:'private'},from:{id:5},text:'/connect'});
-  assert.ok(received.protect_content && received.link_preview_options.is_disabled);
-  const url=new URL(received.text.split('\n').at(-1));
-  assert.equal(url.origin,origin);
-  assert.equal(pending.peek(url.hash.slice(1)).id,5);
+test('add and replace use Telegram Mini App buttons without bearer links',async t=>{
+  const f=fixture(t);
+  await f.command('/connect');
+  assert.equal(f.buttons()[0].web_app.url,'https://example.test/app');
+  assert.ok(f.last().protect_content);
+  assert.ok(!f.last().text.includes('https://'));
+  await f.submit([A]);
+  await f.command('/tokens');
+  const ref=f.db.get(f.id).connections[0].ref;
+  assert.equal(f.buttons()[0].web_app.url,'https://example.test/app?slot='+ref);
+  assert.equal((await f.app.begin(f.id,ref)).mode,'replace');
+  await assert.rejects(f.app.begin(41,ref),{code:'slot'});
+  f.member.status='administrator';
+  await assert.rejects(f.app.begin(f.id),{code:'membership'});
 });
 
 test('a Telegram error is visible in the receipt and retried without another bank call',async t=>{

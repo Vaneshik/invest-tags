@@ -1,7 +1,67 @@
 'use strict';
 (() => {
-  let code=location.hash.slice(1);
-  history.replaceState(null,'','/');
+  // Telegram puts signed launch parameters in the fragment. Read once and
+  // immediately clear it. No third-party scripts or persistent client storage.
+  const launch=new URLSearchParams(location.hash.slice(1));
+  let init=launch.get('tgWebAppData') || '';
+  const inTelegram=!!init;
+  const slot=new URLSearchParams(location.search).get('slot') ?? '';
+  history.replaceState(null,'',location.pathname);
+  launch.delete('tgWebAppData');
+  let code='';
+  const attrs=document.documentElement.dataset;
+  function theme(bg) {
+    let dark=window.matchMedia('(prefers-color-scheme: dark)').matches;
+    if (/^#[0-9a-f]{6}$/i.test(bg ?? '')) {
+      const [r,g,b]=bg.slice(1).match(/../g).map(s=>parseInt(s,16));
+      dark=(r*299+g*587+b*114)<128000;
+    }
+    attrs.tone=dark?'dark':'light';
+  }
+  try { theme(JSON.parse(launch.get('tgWebAppThemeParams'))?.bg_color); }
+  catch { theme(); }
+  // Minimal native WebView protocol. Never send form data through the bridge.
+  const hosts=['https://web.telegram.org','https://webk.telegram.org','https://webz.telegram.org'];
+  function post(eventType,eventData={}) {
+    if (!inTelegram) return;
+    try {
+      if (window.TelegramWebviewProxy?.postEvent) {
+        window.TelegramWebviewProxy.postEvent(eventType,JSON.stringify(eventData));
+        return;
+      }
+      const payload=JSON.stringify({eventType,eventData});
+      if (window.external?.notify) window.external.notify(payload);
+      else if (window.parent!==window) {
+        const parentOrigin=location.ancestorOrigins?.[0] || (document.referrer && new URL(document.referrer).origin);
+        window.parent.postMessage(payload,hosts.includes(parentOrigin)?parentOrigin:hosts[0]);
+      }
+    } catch { /* The HTML controls remain usable in older clients. */ }
+  }
+  function colors() {
+    post('web_app_set_header_color',{color:attrs.tone==='dark'?'#0b141a':'#101f27'});
+    post('web_app_set_background_color',{color:attrs.tone==='dark'?'#121c22':'#ffffff'});
+  }
+  function receiveEvent(type,data) {
+    if (type==='theme_changed') { theme(data?.theme_params?.bg_color); colors(); }
+    if (type==='back_button_pressed') document.querySelector('dialog[open]')?.close();
+  }
+  if (inTelegram) {
+    window.Telegram=window.Telegram || {};
+    window.Telegram.WebView={receiveEvent};
+    window.TelegramGameProxy={receiveEvent};
+    window.TelegramGameProxy_receiveEvent=receiveEvent;
+    window.addEventListener('message',e=>{
+      if (e.source!==window.parent || !hosts.includes(e.origin)) return;
+      try {
+        const event=typeof e.data==='string'?JSON.parse(e.data):e.data;
+        receiveEvent(event.eventType,event.eventData);
+      } catch { /* Other client events are ignored. */ }
+    });
+    if (window.parent!==window) post('iframe_ready',{reload_supported:false});
+    colors();
+    post('web_app_ready');
+    post('web_app_expand');
+  }
   const el=id=>document.getElementById(id);
   const form=document.querySelector('form');
   const inputs=()=>Array.from(el('fields').querySelectorAll('input'));
@@ -9,7 +69,11 @@
   let limit=1, mode, first, sending=false;
   function show(id,focus=true) {
     for (const name of sections) el(name).hidden=name!==id;
-    el('back').hidden=!['done','problem'].includes(id) || !el('back').hasAttribute('href');
+    const finished=['done','problem'].includes(id);
+    el('back').hidden=inTelegram || !finished || !el('back').hasAttribute('href');
+    el('close').hidden=!inTelegram || !finished;
+    el('close').textContent=id==='done'?'Готово':'Закрыть';
+    if (finished) post('web_app_trigger_haptic_feedback',{type:'notification',notification_type:id==='done'?'success':'error'});
     if (focus) el(id).querySelector('h1')?.focus();
   }
   function returnLink(username) {
@@ -19,7 +83,8 @@
     code='';
     el('reason').textContent=reason;
     el('details').textContent=details;
-    if (mode==='replace') el('retry').textContent='Откройте /tokens и снова выберите «Заменить».';
+    if (mode==='replace') el('retry').textContent='Закройте форму и снова выберите «Заменить» в /tokens.';
+    if (!inTelegram) el('retry').hidden=true;
     if (!details) el('details').hidden=true;
     document.title=reason+' · Invest Tags';
     show('problem');
@@ -45,7 +110,7 @@
     });
     el('more').hidden=rows.length>=limit;
     el('limit').hidden=rows.length<limit || mode==='replace';
-    el('limit').textContent='За один раз можно добавить до '+limit+' токенов. Остальные — через /connect.';
+    el('limit').textContent='За один раз можно добавить до '+limit+' токенов. Для остальных откройте форму ещё раз.';
   }
   function addRow(value='') {
     const row=el('row').content.firstElementChild.cloneNode(true);
@@ -83,8 +148,25 @@
     return field;
   }
 
+  let duckTimer;
+  el('duck').addEventListener('click',()=>{
+    clearTimeout(duckTimer);
+    el('duck').classList.add('quack');
+    post('web_app_trigger_haptic_feedback',{type:'impact',impact_style:'light'});
+    duckTimer=setTimeout(()=>el('duck').classList.remove('quack'),1150);
+  });
+  el('close').addEventListener('click',()=>{
+    code='';clearFields();
+    post('web_app_close');
+  });
   for (const button of document.querySelectorAll('[data-dialog]')) {
-    button.addEventListener('click',()=>el(button.dataset.dialog).showModal());
+    button.addEventListener('click',()=>{
+      el(button.dataset.dialog).showModal();
+      post('web_app_setup_back_button',{is_visible:true});
+    });
+  }
+  for (const dialog of document.querySelectorAll('dialog')) {
+    dialog.addEventListener('close',()=>post('web_app_setup_back_button',{is_visible:false}));
   }
   for (const button of document.querySelectorAll('.dismiss')) {
     button.addEventListener('click',()=>button.closest('dialog').close());
@@ -96,7 +178,7 @@
     for (const field of inputs()) field.value='';
     form.reset();
   }
-  window.addEventListener('pagehide',clearFields);
+  window.addEventListener('pagehide',()=>{clearFields();code='';init='';});
   async function send(path,body) {
     const response=await fetch(path,{method:'POST',body,redirect:'error',mode:'same-origin',
       cache:'no-store',credentials:'omit'});
@@ -157,12 +239,18 @@
   async function start() {
     show('loading',false);
     try {
-      const [ok,info]=await send('/link',new URLSearchParams({code}));
+      const body=new URLSearchParams({init,slot});
+      init='';
+      const pending=send('/link',body);
+      body.delete('init');
+      const [ok,info]=await pending;
       returnLink(info.username);
       if (!ok) {
-        if (!code) return problem('Подключение счетов','Для подключения нужна личная ссылка из Telegram.');
-        return problem('Нужна новая ссылка',info.error);
+        if (!inTelegram) return problem('Подключение счетов','В личке бота нажмите «Подключить» или отправьте /connect.');
+        return problem('Не удалось открыть форму',info.error);
       }
+      code=info.code;
+      el('group').textContent=info.group?' «'+info.group+'»':'';
       mode=info.mode;
       first=info.first;
       limit=mode==='replace'?1:info.batch;
@@ -177,7 +265,7 @@
       }
       addRow();
       show('entry',false);
-    } catch { problem('Сервис недоступен','Проверьте сеть и повторите попытку позже.'); }
+    } catch { init=''; problem('Сервис недоступен','Проверьте сеть и повторите попытку позже.'); }
   }
   start();
 })();

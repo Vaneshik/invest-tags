@@ -3,6 +3,7 @@ import {confirmConnection,statusText,incomeText,removalMenu,tokenMenu} from './m
 import {LinkError,editConnections,resolveConnections,calculate,payoutReport,afterRemoval} from './connections.mjs';
 import {home,guides,guide,button,homeRow,reports,manage,back} from './menu.mjs';
 import {newRef} from './vault.mjs';
+import {miniButtons} from './mini.mjs';
 
 export const left=m=>['left','kicked'].includes(m.status) || (m.status==='restricted' && !m.is_member);
 
@@ -18,7 +19,7 @@ export function createApp({db,links,origin,chatId,tg,makeClient}) {
   }
   const tell=(id,text,keyboard)=>tg('sendMessage',{
     chat_id:id,text,protect_content:true,link_preview_options:{is_disabled:true},
-    ...(keyboard?{reply_markup:{inline_keyboard:keyboard}}:{})
+    ...(keyboard?{reply_markup:{inline_keyboard:miniButtons(origin,keyboard)}}:{})
   });
   const member=id=>tg('getChatMember',{chat_id:chatId,user_id:id});
   const display=(id,{text,keyboard})=>tell(id,text,keyboard);
@@ -99,28 +100,32 @@ export function createApp({db,links,origin,chatId,tg,makeClient}) {
     });
   }
 
+  // A URL never grants access. The server obtains id only from signed Telegram
+  // launch data. The optional selector merely identifies an existing slot.
+  function begin(id,slot) {
+    return lock(id,async()=>{
+      const old=db.get(id);
+      if (old?.removing) throw new LinkError('stale');
+      const entry=slot && old?.connections.find(c=>c.ref===slot);
+      if (slot && !entry) throw new LinkError('slot');
+      if ((await member(id)).status!=='member') throw new LinkError('membership');
+      const chat=await tg('getChat',{chat_id:chatId});
+      const mode=entry?'replace':'add';
+      const action={mode,ref:entry?.ref,number:entry?.number,version:old?.version ?? 0,first:!old};
+      const code=links.issue(id,action);
+      return {code,mode,number:entry?.number,first:!old,group:chat.title};
+    });
+  }
+
   async function issue(id,entry) {
     const old=db.get(id);
     if (old?.removing) return tell(id,'Идёт удаление. Повторите позже.');
-    const m=await member(id);
-    if (m.status!=='member') return tell(id,'Тег доступен только обычным участникам группы.');
-    const chat=await tg('getChat',{chat_id:chatId});
-    const mode=entry?'replace':'add';
-    const action={mode,ref:entry?.ref,number:entry?.number,version:old?.version ?? 0,first:!old};
+    if ((await member(id)).status!=='member') return tell(id,'Тег доступен только обычным участникам группы.');
     const text=entry?'Заменить токен №'+entry.number:old?'Добавить токены':'Подключить счета';
-    const code=links.issue(id,action);
-    const message=[text+' · '+chat.title,
-      'В группе будет виден процент за 30 и 365 дней. Бот заменит ваш тег.',
-      'Введите токены только для чтения на сайте. Не отправляйте их в Telegram.',
-      'Ссылка действует 10 минут. Никому её не пересылайте.'].join('\n');
-    const url=origin+'/#'+code;
-    try {
-      return await tell(id,message,[[{text,url}],guide,homeRow]);
-    } catch (error) {
-      // Some Telegram clients/servers decline IP addresses in URL buttons.
-      if (error.status!==400) throw error;
-      return tell(id,message+'\n\n'+url,[guide,homeRow]);
-    }
+    return tell(id,[text,
+      'Откройте мини-приложение и вставьте токены с правом «Только чтение». Не отправляйте их в чат.',
+      'Бот заменит ваш тег в группе на доходность за 30 и 365 дней.'].join('\n\n'),
+      [[button(text,entry?'replace:'+entry.ref:'add')],guide,homeRow]);
   }
 
   // An expired credential does not invalidate other connections. If a
@@ -190,7 +195,7 @@ export function createApp({db,links,origin,chatId,tg,makeClient}) {
     if (command==='disconnect') {
       if (!data || data.removing) {
         links.revoke(id);
-        return tell(id,'Активных подключений нет. Личные ссылки отключены.',back);
+        return tell(id,'Активных подключений нет. Открытые формы отключены.',back);
       }
       const ref=newRef();
       confirmations.set(id,{ref,all:true,until:Date.now()+120000});
@@ -257,5 +262,5 @@ export function createApp({db,links,origin,chatId,tg,makeClient}) {
     });
   }
 
-  return {connect,update,privateMessage,callback,leave:id=>lock(id,()=>forget(id))};
+  return {begin,connect,update,privateMessage,callback,leave:id=>lock(id,()=>forget(id))};
 }

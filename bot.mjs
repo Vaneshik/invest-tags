@@ -7,6 +7,7 @@ import {vault,links,readKey} from './vault.mjs';
 import {web} from './web.mjs';
 import {setup} from './setup.mjs';
 import {telegram} from './transport.mjs';
+import {telegramLaunch} from './mini.mjs';
 
 process.umask(0o077);
 const {DOMAIN,DATA_FILE='/data/users.sqlite'}=process.env;
@@ -49,6 +50,7 @@ async function main() {
   const dir=dirname(DATA_FILE);
   if (dir==='/data') chmodSync(dir,0o700);
   const tg=telegram(secret('telegram'));
+  const identify=telegramLaunch(secret('telegram'));
   const me=await tg('getMe');
   const binding=setup({dir,me,tg});
   const pending=links();
@@ -64,7 +66,8 @@ async function main() {
   if (binding.group) activate();
   else console.log('Ожидается /setup от владельца.');
   server=web(origin,pending,(...args)=>app.connect(...args),me.username,
-    ()=>!stopping.signal.aborted && Date.now()-lastPoll<180000);
+    ()=>!stopping.signal.aborted && Date.now()-lastPoll<180000,
+    {identify,begin:(...args)=>app?.begin(...args)});
   server.listen(8080);
   let nextMenuAttempt=0;
 
@@ -83,7 +86,7 @@ async function main() {
 
   while (!stopping.signal.aborted) {
     if (Date.now()>=nextMenuAttempt) {
-      try { await registerMenu(tg); nextMenuAttempt=Infinity; }
+      try { await registerMenu(tg,origin); nextMenuAttempt=Infinity; }
       catch {
         console.warn('Меню команд временно недоступно. Повтор через 5 минут.');
         nextMenuAttempt=Date.now()+300000;

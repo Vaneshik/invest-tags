@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#101f27">
   <title>Invest Tags · Т-Инвестиции</title>
   <link rel="icon" href="/mark.svg" type="image/svg+xml">
@@ -12,7 +12,9 @@
 <body>
   <header>
     <div class="wrap">
-      <div class="brand" aria-label="Invest Tags">INVEST/<span>TAGS</span><img src="/mark.svg" alt="" width="31" height="31"></div>
+      <div class="brand" aria-label="Invest Tags">INVEST/<span>TAGS</span>
+        <button id="duck" type="button" aria-label="Крякнуть"><img src="/mark.svg" alt="" width="46" height="39"></button>
+      </div>
       <nav aria-label="Справка">
         <button data-dialog="method">Расчёт</button>
         <button data-dialog="privacy">Данные</button>
@@ -20,8 +22,8 @@
     </div>
   </header>
   <main class="wrap" aria-live="polite">
-    <noscript>Включите JavaScript и откройте ссылку из лички бота.</noscript>
-    <div id="loading" hidden>Проверяем ссылку…</div>
+    <noscript>Включите JavaScript и откройте мини-приложение в Telegram.</noscript>
+    <div id="loading" hidden>Открываем мини-приложение…</div>
     <section id="entry" hidden>
       <h1 id="heading">Подключение счетов</h1>
       <p id="subtitle">Подойдёт один токен Т‑Инвестиций на все счета или несколько отдельных.</p>
@@ -32,12 +34,13 @@
         <small id="limit" hidden></small>
         <p class="note">Каждый счёт учитывается один раз.</p>
         <p>Владелец сервера может расшифровать токены и увидеть ваш портфель.</p>
-        <label class="consent"><input type="checkbox" required name="consent" value="yes"><span>Разрешаю хранить токены и показывать мою доходность в группе.</span></label>
+        <label class="consent"><input type="checkbox" required name="consent" value="yes"><span>Разрешаю хранить токены и показывать мою доходность в группе<span id="group"></span>.</span></label>
         <p id="warning" role="alert" hidden></p>
         <button type="submit" class="primary" id="submit"><span>Подключить</span></button>
       </form>
     </section>
     <section id="progress" hidden>
+      <img class="swimming" src="/mark.svg" width="72" height="60" alt="">
       <h1 tabindex="-1">Проверка счетов</h1>
       <p>Бот проверяет доступ и считает доходность. Повторно отправлять форму не нужно.</p>
     </section>
@@ -57,11 +60,12 @@
       <p>Тег обновляется после 22:00 МСК. Управление токенами — <strong>/tokens</strong> в личке бота.</p>
     </section>
     <section id="problem" hidden>
-      <h1 tabindex="-1" id="reason">Нужна новая ссылка</h1>
+      <h1 tabindex="-1" id="reason">Откройте в Telegram</h1>
       <p id="details"></p>
-      <p id="retry">Отправьте боту <strong>/connect</strong> и откройте ссылку в течение 10 минут.</p>
+      <p id="retry">Закройте мини-приложение и откройте его снова в личке бота.</p>
     </section>
-    <a id="back" class="primary" hidden rel="noreferrer">Вернуться в Telegram</a>
+    <button id="close" type="button" class="primary" hidden>Готово</button>
+    <a id="back" class="primary" hidden rel="noreferrer">Открыть бота</a>
   </main>
   <template id="row">
     <div class="row">
@@ -86,8 +90,8 @@
   <dialog id="privacy" aria-labelledby="privacy-title">
     <button class="dismiss" aria-label="Закрыть">×</button>
     <h2 id="privacy-title">Данные и доступ</h2>
-    <p>Форма отправляет токены на сервер бота по HTTPS. Сервер обращается с ними к Т‑Инвестициям, чтобы читать позиции, операции и котировки. Полный доступ не принимается.</p>
-    <p>Сервер хранит ваш Telegram ID, зашифрованные токены, номера счетов, оценки портфеля и результаты. Оператор сервера технически может расшифровать данные. Подключайтесь, только если доверяете ему.</p>
+    <p>Мини-приложение отправляет токены прямо на сервер бота по HTTPS. В переписку токены не попадают. Сервер обращается с ними к Т‑Инвестициям, чтобы читать позиции, операции и котировки. Полный доступ не принимается.</p>
+    <p>Сервер хранит ваш Telegram ID, зашифрованные токены, номера счетов, оценки портфеля и результаты. Оператор сервера может расшифровать данные. Подключайтесь, только если доверяете ему.</p>
     <p>В группе появятся только проценты. Отчёт о выплатах доступен по запросу в личке. Он остаётся в переписке.</p>
     <p>Удалите отдельный токен через <strong>/tokens</strong> или все данные через <strong>/disconnect</strong>. Затем отзовите доступ в банке. Удаление не меняет старые резервные копии.</p>
   </dialog>
