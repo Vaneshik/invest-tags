@@ -1,38 +1,22 @@
 import {reconstruct} from './history.mjs';
+import {AccessError} from './transport.mjs';
+export {AccessError,client} from './transport.mjs';
 
 export const DAY = 86400000;
 export const day = t => Math.floor((t + 3 * 3600000) / DAY);
 export function needsUpdate(data,now) {
+  if (data.recalculate) return true;
+  if (data.paused) return false;
   if (!data.estimated) return true; // one-time upgrade of pre-backfill records
-  const last=day(data.history.at(-1).time);
-  const today=day(now);
-  return last<today-1 || (last<today && (now+3*3600000)%DAY>=22*3600000);
+  // A new connection at noon should still get the 22:00 Moscow close.
+  // Compute the most recent scheduled cutoff, including missed runs.
+  const due=day(now-22*3600000)*DAY+19*3600000;
+  return (data.history.at(-1)?.time ?? 0)<due;
 }
-export class AccessError extends Error {}
-
-export async function post(url, body, headers = {}, timeout = 20000) {
-  const response = await fetch(url, {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeout),
-    headers: {'Content-Type':'application/json', ...headers},
-    body: JSON.stringify(body)
-  });
-  if (response.status === 401 && headers.Authorization) throw new AccessError();
-  if (!response.ok) throw new Error('HTTP ' + response.status);
-  return response.json();
-}
-
-export function client(token) {
-  return async (method, body) => {
-    const service = ({GetAccounts:'UsersService',GetCandles:'MarketDataService',
-      GetAccruedInterests:'InstrumentsService'})[method] ?? 'OperationsService';
-    return post('https://invest-public-api.tbank.ru/rest/tinkoff.public.invest.api.contract.v1.'
-      + service + '/' + method, body, {Authorization:'Bearer ' + token});
-  };
-}
-
 export async function accounts(call) {
   const {accounts} = await call('GetAccounts', {status:'ACCOUNT_STATUS_OPEN'});
-  if (!accounts?.length || accounts.some(a => !a.id ||
+  if (!Array.isArray(accounts)) throw new Error('Missing accounts');
+  if (!accounts.length || accounts.some(a => !a.id ||
       a.accessLevel !== 'ACCOUNT_ACCESS_LEVEL_READ_ONLY')) throw new AccessError();
   const ids = accounts.filter(a => ['ACCOUNT_TYPE_TINKOFF','ACCOUNT_TYPE_TINKOFF_IIS'].includes(a.type))
     .map(a => a.id).sort();
@@ -48,12 +32,15 @@ function rub(m) {
 
 export async function snapshot(call, ids, portfolios=[]) {
   let value = 0;
+  const balances=[];
   for (const accountId of ids) {
     const portfolio=await call('GetPortfolio',{accountId,currency:'RUB'});
-    value += rub(portfolio.totalAmountPortfolio);
+    const balance=rub(portfolio.totalAmountPortfolio);
+    balances.push(balance);
+    value += balance;
     portfolios.push(portfolio);
   }
-  return {time:Date.now(), value};
+  return {time:Date.now(), value, balances};
 }
 
 const inputs = ['INPUT','INPUT_SWIFT','INPUT_ACQUIRING','INP_MULTI'];
@@ -140,13 +127,25 @@ export function dietz(start, end, operations) {
   return capital > 0 && Number.isFinite(pct) ? pct : null;
 }
 
-export async function measure(call, old) {
-  const ids = await accounts(call);
+// A change of token alone must not reset history. When accounts are removed,
+// retain snapshots only if all remaining balances were recorded separately.
+export function rebaseHistory(prior,ids) {
+  if (!prior.ids?.length) return [];
+  if (JSON.stringify(prior.ids)===JSON.stringify(ids)) return prior.history;
+  const indexes=ids.map(id=>prior.ids.indexOf(id));
+  if (indexes.includes(-1)) return [];
+  return prior.history.filter(s=>s.balances?.length===prior.ids.length).map(s=>{
+    const balances=indexes.map(i=>s.balances[i]);
+    return {time:s.time,balances,value:balances.reduce((total,x)=>total+x,0)};
+  });
+}
+
+export async function measure(call,old,verifiedIds) {
+  const ids=verifiedIds ?? await accounts(call);
   const portfolios=[];
   const current = await snapshot(call, ids, portfolios);
-  const prior = JSON.stringify(old.ids) === JSON.stringify(ids) ? old.history : [];
-  // Keep the original snapshot when upgrading an existing connection today.
-  const end = prior.find(s=>day(s.time)===day(current.time)) ?? current;
+  const prior=rebaseHistory(old,ids);
+  const end=current;
   const history = prior.filter(s=>day(s.time)>=day(end.time)-365 && day(s.time)<day(end.time));
   const windows=[30,365];
   const starts=windows.map(n=>history.find(s=>day(end.time)-day(s.time)===n));

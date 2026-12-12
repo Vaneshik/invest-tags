@@ -1,44 +1,102 @@
 <!doctype html>
-<html lang="ru"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Invest Tags · Привязка</title>
-<style>
-*{box-sizing:border-box}body{background:#101b22;color:#eaf1f4;margin:0;font:17px/1.5 system-ui}
-main{width:min(92%,480px);margin:7vh auto;padding:24px}b{color:#66e2b2}h1{line-height:1.13}
-p{color:#c3d1db}button,input[type=password]{width:100%;font:inherit;border:0;border-radius:12px;padding:14px;margin:12px 0}
-button{background:#66e2b2;color:#13262c;font-weight:bold;cursor:pointer}label{display:block}small{color:#afbfcb}
-button:disabled{opacity:.6;cursor:wait}#error{color:#ffc1ab}
-#done{margin-top:32px}.mark{width:60px;height:60px;background:#66e2b2;border-radius:50%;display:grid;place-items:center;color:#102e24}
-dl{background:#192a34;padding:6px 18px;border-radius:16px;margin:24px 0}
-dl div{display:flex;justify-content:space-between;padding:15px 0;gap:8px}
-dl div+div{border-top:1px solid #33444f}dt{color:#c3d1db}dd{margin:0;font-weight:600}
-a{display:block;background:#66e2b2;color:#102e24;text-decoration:none;padding:14px;text-align:center;border-radius:12px;font-weight:bold;margin:22px 0}
-</style>
-<main><b>INVEST TAGS / Т‑Инвестиции</b>
-<section id="entry">
-<h1>Доходность в теге чата</h1>
-<p>Бот заменит ваш тег в группе и покажет доходность за последние 30 и 365 дней. Для первого расчёта он запросит историю операций и котировки.</p>
-<p>Создайте отдельный токен «Только чтение» для всех нужных счетов. Оператор сервера технически может прочитать токен, портфель и операции. Подключайтесь, только если доверяете ему.</p>
-<form method="post" action="/connect">
-<label>Токен только для чтения
-<input type="password" name="token" autocomplete="off" required maxlength="512"></label>
-<input type="hidden" name="code">
-<label><input type="checkbox" required name="consent" value="yes"> Разрешаю хранить токен и публиковать проценты в этом чате.</label>
-<button disabled>Подключить счета</button></form>
-<p id="error" role="alert"></p>
-<small>Отключение через /disconnect в личке бота. Для отзыва токена удалите его в Т‑Банке.</small>
-</section>
-<section id="done" hidden>
-<div class="mark"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><path d="M5 16l7 7L27 8" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
-<h1 tabindex="-1">Счета подключены</h1>
-<p id="delivery"></p>
-<dl>
-<div><dt>Счетов в расчёте</dt><dd id="count"></dd></div>
-<div><dt>За 30 дней</dt><dd id="month"></dd></div>
-<div><dt>За 365 дней</dt><dd id="year"></dd></div>
-</dl>
-<small id="stamp"></small>
-<p>Знак ~ означает оценку по операциям и ценам закрытия. Тег обновляется ежедневно после 22:00 МСК. Купоны и дивиденды доступны в личке по команде <b>/income</b>.</p>
-<a id="back" rel="noreferrer">Вернуться в Telegram</a>
-</section></main>
-<script src="/link.js"></script></html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101f27">
+  <title>Invest Tags · Т-Инвестиции</title>
+  <link rel="icon" href="/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/theme.css">
+  <script defer src="/link.js"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <div class="brand" aria-label="Invest Tags">INVEST/<span>TAGS</span><img src="/mark.svg" alt="" width="31" height="31"></div>
+      <nav aria-label="Справка">
+        <button data-dialog="method">Расчёт</button>
+        <button data-dialog="privacy">Данные</button>
+      </nav>
+    </div>
+  </header>
+  <main class="wrap" aria-live="polite">
+    <noscript>Включите JavaScript и откройте ссылку из лички бота.</noscript>
+    <div id="loading" hidden>Проверяем ссылку…</div>
+    <section id="entry" hidden>
+      <h1 id="heading">Подключение счетов</h1>
+      <p id="subtitle">Подойдёт один токен Т‑Инвестиций на все счета или несколько отдельных.</p>
+      <p>Права доступа — <strong>только чтение</strong>. <button class="help" data-dialog="guide">Где взять токен?</button></p>
+      <form method="post" action="/connect" autocomplete="off">
+        <div id="fields"></div>
+        <button type="button" class="extra" id="more">+ Добавить токен</button>
+        <small id="limit" hidden></small>
+        <p class="note">Каждый счёт учитывается один раз.</p>
+        <p>Владелец сервера может расшифровать токены и увидеть ваш портфель.</p>
+        <label class="consent"><input type="checkbox" required name="consent" value="yes"><span>Разрешаю хранить токены и показывать мою доходность в группе.</span></label>
+        <p id="warning" role="alert" hidden></p>
+        <button type="submit" class="primary" id="submit"><span>Подключить</span></button>
+      </form>
+    </section>
+    <section id="progress" hidden>
+      <h1 tabindex="-1">Проверка счетов</h1>
+      <p>Бот проверяет доступ и считает доходность. Повторно отправлять форму не нужно.</p>
+    </section>
+    <section id="done" hidden>
+      <h1 id="success" tabindex="-1">Счета подключены</h1>
+      <p id="delivery"></p>
+      <table>
+        <tbody>
+          <tr><th>Активных токенов</th><td id="total"></td></tr>
+          <tr><th>Уникальных счетов</th><td id="count"></td></tr>
+          <tr><th>Доходность за 30 дней</th><td id="month"></td></tr>
+          <tr><th>Доходность за 365 дней</th><td id="year"></td></tr>
+          <tr><th>Тег в группе</th><td id="tag"></td></tr>
+        </tbody>
+      </table>
+      <p id="explanation" class="note"></p>
+      <p>Тег обновляется после 22:00 МСК. Управление токенами — <strong>/tokens</strong> в личке бота.</p>
+    </section>
+    <section id="problem" hidden>
+      <h1 tabindex="-1" id="reason">Нужна новая ссылка</h1>
+      <p id="details"></p>
+      <p id="retry">Отправьте боту <strong>/connect</strong> и откройте ссылку в течение 10 минут.</p>
+    </section>
+    <a id="back" class="primary" hidden rel="noreferrer">Вернуться в Telegram</a>
+  </main>
+  <template id="row">
+    <div class="row">
+      <label></label>
+      <div class="field">
+        <input required type="password" maxlength="512" name="token" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" data-lpignore="true" data-1p-ignore>
+        <button type="button" class="remove">Убрать</button>
+      </div>
+    </div>
+  </template>
+  <dialog id="guide" aria-labelledby="guide-title">
+    <button class="dismiss" aria-label="Закрыть">×</button>
+    <h2 id="guide-title">Где взять токен</h2>
+    <ol>
+      <li>На сайте Т‑Банка откройте настройки профиля Т‑Инвестиций и найдите раздел API.</li>
+      <li>Выпустите отдельный токен «Только чтение» для нужного счёта или всех счетов.</li>
+      <li>Скопируйте токен в поле формы. Для следующего токена нажмите «+ Добавить токен». Можно вставить несколько строк сразу.</li>
+    </ol>
+    <p>Не отправляйте токены в Telegram. Если случайно использовали токен с правом торговли, отзовите его в банке.</p>
+    <a class="doc" href="https://developer.tbank.ru/invest/intro/intro/token" target="_blank" rel="noopener noreferrer">Инструкция Т‑Банка</a>
+  </dialog>
+  <dialog id="privacy" aria-labelledby="privacy-title">
+    <button class="dismiss" aria-label="Закрыть">×</button>
+    <h2 id="privacy-title">Данные и доступ</h2>
+    <p>Форма отправляет токены на сервер бота по HTTPS. Сервер обращается с ними к Т‑Инвестициям, чтобы читать позиции, операции и котировки. Полный доступ не принимается.</p>
+    <p>Сервер хранит ваш Telegram ID, зашифрованные токены, номера счетов, оценки портфеля и результаты. Оператор сервера технически может расшифровать данные. Подключайтесь, только если доверяете ему.</p>
+    <p>В группе появятся только проценты. Отчёт о выплатах доступен по запросу в личке. Он остаётся в переписке.</p>
+    <p>Удалите отдельный токен через <strong>/tokens</strong> или все данные через <strong>/disconnect</strong>. Затем отзовите доступ в банке. Удаление не меняет старые резервные копии.</p>
+  </dialog>
+  <dialog id="method" aria-labelledby="method-title">
+    <button class="dismiss" aria-label="Закрыть">×</button>
+    <h2 id="method-title">Как считаем</h2>
+    <p>М — последние 30 дней, Г — последние 365 дней. Все доступные брокерские счета и ИИС объединяются в один рублёвый портфель. Каждый счёт учитывается один раз.</p>
+    <p>Метод Modified Dietz учитывает пополнения и выводы по времени. Дивиденды, купоны, удержанные налоги и комиссии отражаются в стоимости портфеля.</p>
+    <p>Когда начального снимка нет, бот оценивает стоимость по операциям и ценам закрытия. В личке такие значения отмечены знаком ~. Прочерк в теге означает, что для периода недостаточно данных.</p>
+  </dialog>
+</body>
+</html>

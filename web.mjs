@@ -1,43 +1,96 @@
 import {createServer} from 'node:http';
 import {readFileSync} from 'node:fs';
-import {AccessError} from './invest.mjs';
+import {BATCH_SIZE,LinkError,validateBatch} from './connections.mjs';
 
-export function web(origin,links,connect,username) {
-  const html = readFileSync(new URL('./index.html',import.meta.url));
-  const js = readFileSync(new URL('./link.js',import.meta.url));
-  return createServer({requestTimeout:15000},async (req,res) => {
-    res.setHeader('Cache-Control','no-store');
-    // no-referrer makes native POST forms send Origin: null, even on this site.
+const assets=new Map([
+  ['/', ['text/html','index.html']],
+  ['/link.js', ['text/javascript','link.js']],
+  ['/theme.css', ['text/css','theme.css']],
+  ['/mark.svg', ['image/svg+xml','mark.svg']]
+].map(([path,[type,file]])=>[path,{type,body:readFileSync(new URL('./'+file,import.meta.url))}]));
+
+const errors={
+  stale:'Ссылка уже использована или срок её действия истёк.',
+  batch:'Проверьте количество токенов.',
+  duplicate:'Этот токен уже есть в форме.',
+  existing:'Этот токен уже подключён. Другие изменения не сохранены.',
+  format:'Проверьте токен. Нужна одна строка без пробелов.',
+  access:'Банк не подтвердил доступ только для чтения к брокерскому счёту или ИИС. Если вы ввели торговый токен, отзовите его в банке.',
+  membership:'Для подключения нужно быть обычным участником группы.',
+  temporary:'Не удалось проверить все счета. Попробуйте позже.',
+  blocked:'Не удалось подтвердить адрес страницы. Откройте ссылку из лички бота в обычном браузере.',
+  consent:'Отметьте согласие на обработку данных.',
+  busy:'Сейчас много подключений. Повторите через минуту.'
+};
+const MAX_BODY=32768;
+
+export function web(origin,links,connect,username,healthy=()=>true) {
+  let active=0;
+  const server=createServer({requestTimeout:15000,headersTimeout:10000,maxHeaderSize:8192},async (req,res)=>{
+    res.setHeader('Cache-Control','no-store, max-age=0');
     res.setHeader('Referrer-Policy','same-origin');
     res.setHeader('X-Content-Type-Options','nosniff');
-    res.setHeader('Content-Security-Policy',"default-src 'none'; connect-src 'self'; script-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    res.setHeader('X-Frame-Options','DENY');
+    res.setHeader('X-Robots-Tag','noindex, nofollow, noarchive');
+    res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=(), payment=()');
+    res.setHeader('Cross-Origin-Resource-Policy','same-origin');
+    res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'");
     function send(status,body,type='text/plain') {
       res.writeHead(status,{'Content-Type':type+'; charset=utf-8'});
       res.end(body);
     }
-    if (req.method==='GET' && req.url==='/') return send(200,html,'text/html');
-    if (req.method==='GET' && req.url==='/link.js') return send(200,js,'text/javascript');
-    if (req.method!=='POST' || req.url!=='/connect') return send(404,'');
-    const mediaType=req.headers['content-type']?.split(';',1)[0].trim().toLowerCase();
-    if (req.headers.origin!==origin || mediaType!=='application/x-www-form-urlencoded')
-      return send(403,'Не удалось подтвердить адрес страницы. Запросите /connect и откройте ссылку в обычном браузере.');
+    const json=(status,data)=>send(status,JSON.stringify(data),'application/json');
+    const fail=(status,key,index)=>json(status,{error:errors[key] ?? errors.temporary,index,username});
+    if (req.method==='GET' && req.url==='/healthz') {
+      const ok=healthy();
+      return send(ok?200:503,ok?'ok':'waiting');
+    }
+    if (['GET','HEAD'].includes(req.method) && assets.has(req.url)) {
+      const {type,body}=assets.get(req.url);
+      return send(200,req.method==='HEAD'?'':body,type);
+    }
+    if (req.method!=='POST' || !['/connect','/link'].includes(req.url)) return send(404,'');
+    const media=req.headers['content-type']?.split(';',1)[0].trim().toLowerCase();
+    if (req.headers.origin!==origin || media!=='application/x-www-form-urlencoded' ||
+        (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site']!=='same-origin'))
+      return fail(403,'blocked');
+    if (Number(req.headers['content-length'])>MAX_BODY) return fail(413,'batch');
+    let body;
     try {
-      let body='';
+      const chunks=[];
+      let length=0;
       for await (const chunk of req) {
-        body+=chunk;
-        if (body.length>4096) return send(413,'');
+        length+=chunk.length;
+        if (length>MAX_BODY) return fail(413,'batch');
+        chunks.push(chunk);
       }
-      const form=new URLSearchParams(body);
-      const token=form.get('token')?.trim();
-      if (!/^[!-~]{10,512}$/.test(token) || form.get('consent')!=='yes') return send(400,'Проверьте форму.');
-      const id=links.consume(form.get('code'));
-      if (!id) return send(410,'Ссылка недействительна. Запросите /connect ещё раз.');
-      const {count,stamp,values,notified}=await connect(id,token);
-      send(200,JSON.stringify({count,stamp,values,notified,username}),'application/json');
+      body=new URLSearchParams(Buffer.concat(chunks).toString());
+    } catch {return fail(400,'format');}
+    const code=body.get('code');
+    const link=links.peek(code);
+    if (!link) return fail(410,'stale');
+    const {mode,number,first}=link.action;
+    if (req.url==='/link') return json(200,{mode,number,first,batch:BATCH_SIZE,username});
+    if (body.get('consent')!=='yes') return fail(400,'consent');
+    if (active>=4) return fail(503,'busy');
+    const tokens=body.getAll('token').map(t=>t.trim());
+    active++;
+    try {
+      validateBatch(tokens,mode);
+      if (!links.consume(code)) return fail(410,'stale');
+      const result=await connect(link.id,tokens,link.action);
+      const {count,stamp,values,notified,tokenCount,overlap,paused,added,tag,tagPending}=result;
+      json(200,{count,stamp,values,notified,tokenCount,overlap,paused,added,tag,tagPending,username});
     } catch (e) {
-      send(400,e instanceof AccessError ?
-        'Нужен отдельный токен только для чтения. Если вы ввели торговый токен, отзовите его в банке. Запросите /connect заново.' :
-        'Не удалось проверить счета или участие в чате. Проверьте токен и запросите /connect заново.');
+      if (e instanceof LinkError) return fail(e.code==='stale'?410:400,e.code,e.index);
+      return fail(503,'temporary');
+    } finally {
+      tokens.fill('');
+      active--;
     }
   });
+  server.maxRequestsPerSocket=100;
+  server.maxConnections=128;
+  server.setTimeout(120000);
+  return server;
 }

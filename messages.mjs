@@ -11,51 +11,101 @@ function percent(data,i) {
   return (data.estimated?.[i]?'~':'')+(value>0?'+':'')+value.toFixed(2)+'%';
 }
 
+export function counts(data) {
+  if (!data.connections) return {count:data.ids.length,tokenCount:1,overlap:0};
+  const active=data.connections.filter(c=>!c.disabled);
+  const ids=active.flatMap(c=>c.ids);
+  const count=new Set(ids).size;
+  return {count,tokenCount:active.length,overlap:ids.length-count};
+}
+
 export function receipt(data) {
-  const first=data.history[0].time;
-  return {count:data.ids.length,stamp:stamp(first),
+  const last=data.history.at(-1);
+  return {...counts(data),stamp:last?stamp(last.time):'',paused:!!data.paused,
+    tag:data.published || '',tagPending:!!data.tagPending,
     values:windows.map((_,i)=>percent(data,i) ?? 'недоступно')};
 }
 
-export async function confirmConnection(id,data,tell) {
+function summary(data) {
+  const {count,tokenCount,overlap}=counts(data);
+  const disabled=data.connections?.filter(c=>c.disabled) ?? [];
+  const lines=['Активных токенов — '+tokenCount+' · Счетов — '+count];
+  if (overlap) lines.push('Повторяющиеся счета учтены один раз.');
+  if (disabled.length) lines.push('Нет доступа по токенам — '+disabled.slice(0,8).map(c=>'№'+c.number).join(', ')+
+    (disabled.length>8?'…':'')+'. Откройте /tokens для замены или удаления.');
+  return lines;
+}
+
+export async function confirmConnection(id,data,tell,action={mode:'add'},added=[]) {
   const result=receipt(data);
-  const text=[
-    '✅ Т‑Инвестиции подключены',
-    'Счетов в расчёте — '+result.count+'. Доступ только для чтения.',
-    'Первый снимок — '+result.stamp,
-    '',
-    'За 30 дней — '+result.values[0],
-    'За 365 дней — '+result.values[1],
+  const heading=action.mode==='replace'?'Токен №'+action.number+' заменён':
+    action.first===false?'Токены добавлены':'Т‑Инвестиции подключены';
+  const lines=[heading,...summary(data)];
+  if (added.length && action.mode==='add') lines.push('Подключены по порядку ввода — '+added.map(n=>'№'+n).join(', '));
+  if (data.paused) lines.push('Расчёт приостановлен. Для части счетов нужен новый доступ.');
+  else lines.push('Снимок — '+result.stamp,'',
+    'За 30 дней — '+result.values[0],'За 365 дней — '+result.values[1],
+    data.tagPending?'Обновление тега отложено. Бот повторит попытку.':
     data.published?'Тег — '+data.published:'Тег пока не установлен.',
-    'Обновление ежедневно после 22:00 МСК. ~ означает оценку по истории операций и котировкам.',
-    '',
-    '/income — купоны и дивиденды уже сейчас',
-    '/status — доходность и состояние тега'
-  ].join('\n');
+    'Обновление ежедневно после 22:00 МСК. ~ означает оценку по истории операций и котировкам.');
+  lines.push('','/tokens — управление доступом','/income — купоны и дивиденды','/status — доходность');
   try {
-    await tell(id,text);
-    return {...result,notified:true};
+    await tell(id,lines.join('\n'));
+    return {...result,added,notified:true};
   } catch {
-    // The encrypted record has already been committed. Never ask for a second token.
-    return {...result,notified:false};
+    return {...result,added,notified:false};
   }
 }
 
 export function statusText(data) {
+  const intro=summary(data);
+  if (data.paused) return [...intro,'','Публикация приостановлена. Не все счета доступны. Проверьте токены через /tokens. Замените или уберите токен с потерянным доступом.'].join('\n');
+  if (data.recalculate || !data.history.length) return [...intro,'Идёт пересчёт. Повторите /status позже.'].join('\n');
   const last=data.history.at(-1);
   const values=windows.map((days,i)=>{
-    const pct=data.returns[i];
+    const pct=percent(data,i);
     const start=data.history[0].time;
     const label=days+' дней — ';
-    if (pct!=null) return label+percent(data,i);
+    if (pct!=null) return label+pct;
     if (day(last.time)-day(start)<days) return label+'не удалось восстановить историю. Снимки ожидаются с '+date(start+days*DAY);
     return label+'нет снимка или точный расчёт недоступен';
   });
-  return ['Счетов в расчёте — '+data.ids.length,'Последний снимок — '+stamp(last.time),'',
-    ...values,data.published?'Тег — '+data.published:'Тег пока не установлен.',
+  return [...intro,'Последний снимок — '+stamp(last.time),'',
+    ...values,data.tagPending?'Обновление тега отложено. Бот повторит попытку.':
+    data.published?'Тег — '+data.published:'Тег пока не установлен.',
     'Обновление ежедневно после 22:00 МСК.',
     ...(data.estimated?.some(Boolean)?['~ Оценка по операциям и ценам закрытия.']:[]),
-    '','/income — купоны и дивиденды за 30 и 365 дней'].join('\n');
+    '','/income — купоны и дивиденды','/tokens — управление доступом'].join('\n');
+}
+
+const button=(text,callback_data)=>({text,callback_data});
+export function tokenMenu(data,page=0) {
+  const entries=data?.connections ?? [];
+  const pageSize=5;
+  const pages=Math.max(1,Math.ceil(entries.length/pageSize));
+  const current=Math.min(pages-1,Math.max(0,page));
+  const lines=entries.length?['Подключённые токены',...summary(data)]:
+    ['Пока нет подключённых токенов. Добавьте первый по защищённой ссылке.'];
+  const keyboard=[];
+  for (const c of entries.slice(current*pageSize,(current+1)*pageSize)) {
+    const name='№'+c.number;
+    lines.push('',name+' · '+date(c.added)+' · '+(c.disabled?'нет доступа':'счетов — '+c.ids.length+(c.unavailable?.length?', доступ сокращён':'')));
+    keyboard.push([button('Заменить '+name,'replace:'+c.ref),button('Убрать '+name,'remove:'+c.ref)]);
+  }
+  const nav=[];
+  if (current>0) nav.push(button('← Назад','page:'+(current-1)));
+  if (current+1<pages) nav.push(button('Дальше →','page:'+(current+1)));
+  if (nav.length) keyboard.push(nav);
+  keyboard.push([button('＋ Добавить токены','add')]);
+  lines.push('','Не присылайте токены в чат. /disconnect удаляет все подключения.');
+  return {text:lines.join('\n'),keyboard};
+}
+
+export function removalMenu(entry,last,nonce) {
+  const text='Убрать токен №'+entry.number+'? '+(last?
+    'Это последнее подключение. Бот удалит историю и снимет свой тег.':
+    'Бот пересчитает результат по оставшимся счетам.')+' Отозвать сам токен можно в Т‑Банке.';
+  return {text,keyboard:[[button('Да, убрать №'+entry.number,'confirm:'+nonce),button('Отмена','page:0')]]};
 }
 
 export function incomeText(periods) {

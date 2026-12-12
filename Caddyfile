@@ -1,7 +1,24 @@
+{
+	admin off
+	log default {
+		level WARN
+		exclude http.log.access http.log.error
+	}
+}
+
 {$DOMAIN} {
-  header Strict-Transport-Security "max-age=31536000"
-  request_body {
-    max_size 4KB
-  }
-  reverse_proxy bot:8080
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	request_body {
+		max_size 32KB
+	}
+	@site path / /link /connect /mark.svg /link.js /theme.css
+	handle @site {
+		reverse_proxy bot:8080
+	}
+	handle {
+		respond 404
+	}
 }

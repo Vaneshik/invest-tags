@@ -1,0 +1,261 @@
+import {tag,needsUpdate,day} from './invest.mjs';
+import {confirmConnection,statusText,incomeText,removalMenu,tokenMenu} from './messages.mjs';
+import {LinkError,editConnections,resolveConnections,calculate,payoutReport,afterRemoval} from './connections.mjs';
+import {home,guides,guide,button,homeRow,reports,manage,back} from './menu.mjs';
+import {newRef} from './vault.mjs';
+
+export const left=m=>['left','kicked'].includes(m.status) || (m.status==='restricted' && !m.is_member);
+
+export function createApp({db,links,origin,chatId,tg,makeClient}) {
+  const active=new Map();
+  const confirmations=new Map();
+
+  // Serialize all edits, removals and scheduled writes for a single user.
+  function lock(id,work) {
+    const operation=(active.get(id) ?? Promise.resolve()).catch(()=>{}).then(work);
+    active.set(id,operation);
+    return operation.finally(()=>{ if (active.get(id)===operation) active.delete(id); });
+  }
+  const tell=(id,text,keyboard)=>tg('sendMessage',{
+    chat_id:id,text,protect_content:true,link_preview_options:{is_disabled:true},
+    ...(keyboard?{reply_markup:{inline_keyboard:keyboard}}:{})
+  });
+  const member=id=>tg('getChatMember',{chat_id:chatId,user_id:id});
+  const display=(id,{text,keyboard})=>tell(id,text,keyboard);
+  const setTag=(id,value)=>tg('setChatMemberTag',{chat_id:chatId,user_id:id,tag:value});
+  const pendingRemoval=id=>db.get(id)?.removing;
+  const refresh=(id,data)=>resolveConnections(
+    editConnections(data,db.credentials(id),{mode:'refresh'}),makeClient);
+
+  function forget(id) {
+    confirmations.delete(id);
+    links.revoke(id);
+    db.drop(id);
+  }
+
+  async function publish(id,data,m) {
+    if (m.status!=='member') return;
+    const last=data.history.at(-1);
+    const fresh=last && Date.now()-last.time<26*3600000;
+    const desired=!data.paused && !data.recalculate && fresh ? tag(data.returns) : '';
+    const unchanged=desired===data.published && (!desired || m.tag===desired);
+    if (unchanged && !data.tagPending) return;
+    // Do not clear an unrelated tag when an estimate becomes unavailable.
+    try {
+      if (!unchanged && (desired || (data.published && m.tag===data.published))) await setTag(id,desired);
+    } catch (e) {
+      if (!data.tagPending) {
+        data.tagPending=true;
+        db.put(id,data);
+      }
+      throw e;
+    }
+    delete data.tagPending;
+    data.published=desired;
+    db.put(id,data);
+  }
+
+  async function remove(id) {
+    confirmations.delete(id);
+    links.revoke(id);
+    const old=db.get(id);
+    if (!old?.published) {db.drop(id);return;}
+    // Destroy the secrets and financial history before contacting Telegram.
+    db.purge(id,old.published);
+    const m=await member(id);
+    if (m.status==='member' && m.tag===old.published) await setTag(id,'');
+    db.drop(id);
+  }
+
+  async function disconnect(id) {
+    try {await remove(id);}
+    catch {
+      if (!pendingRemoval(id)) throw new Error('Removal failed');
+      return tell(id,'Данные удалены. Очистка тега повторится позже. Отзовите токены в Т‑Банке.');
+    }
+    return tell(id,'Все подключения и история удалены. Отзовите токены в Т‑Банке.',back);
+  }
+
+  function connect(id,tokens,action) {
+    return lock(id,async()=>{
+      const old=db.get(id);
+      if (old?.removing || action.first!==!old || action.version!==(old?.version ?? 0))
+        throw new LinkError('stale');
+      if ((await member(id)).status!=='member') throw new LinkError('membership');
+      const edit=editConnections(old,db.credentials(id),action,tokens);
+      const resolved=await resolveConnections(edit,makeClient);
+      const data=await calculate(old,resolved);
+      const m=await member(id);
+      if (m.status!=='member') throw new LinkError('membership');
+      data.version=(old?.version ?? 0)+1;
+      data.checked=Date.now();
+      db.put(id,data,resolved.values);
+      links.revoke(id);
+      confirmations.delete(id);
+      try { await publish(id,data,m); }
+      catch { console.warn('Повторю установку тега при следующей проверке.'); }
+      const added=data.connections.filter(c=>edit.fresh.has(c.ref)).map(c=>c.number);
+      return confirmConnection(id,data,(to,text)=>tell(to,text,[reports,manage,homeRow]),action,added);
+    });
+  }
+
+  async function issue(id,entry) {
+    const old=db.get(id);
+    if (old?.removing) return tell(id,'Идёт удаление. Повторите позже.');
+    const m=await member(id);
+    if (m.status!=='member') return tell(id,'Тег доступен только обычным участникам группы.');
+    const chat=await tg('getChat',{chat_id:chatId});
+    const mode=entry?'replace':'add';
+    const action={mode,ref:entry?.ref,number:entry?.number,version:old?.version ?? 0,first:!old};
+    const text=entry?'Заменить токен №'+entry.number:old?'Добавить токены':'Подключить счета';
+    const code=links.issue(id,action);
+    const message=[text+' · '+chat.title,
+      'В группе будет виден процент за 30 и 365 дней. Бот заменит ваш тег.',
+      'Введите токены только для чтения на сайте. Не отправляйте их в Telegram.',
+      'Ссылка действует 10 минут. Никому её не пересылайте.'].join('\n');
+    const url=origin+'/#'+code;
+    try {
+      return await tell(id,message,[[{text,url}],guide,homeRow]);
+    } catch (error) {
+      // Some Telegram clients/servers decline IP addresses in URL buttons.
+      if (error.status!==400) throw error;
+      return tell(id,message+'\n\n'+url,[guide,homeRow]);
+    }
+  }
+
+  // An expired credential does not invalidate other connections. If a
+  // unique account is now missing, withdraw the tag until coverage is fixed.
+  async function saveCheck(id,old,resolved) {
+    const data=await calculate(old,resolved);
+    data.version=old.version ?? 0;
+    data.checked=Date.now();
+    const changed=old.connections.some((c,i)=>!c.disabled && data.connections[i].disabled);
+    db.put(id,data,changed?resolved.values:undefined);
+    if (changed || (data.paused && !old.paused)) {
+      const note=data.paused?'Общий тег приостановлен. Часть счетов недоступна.':
+        'Один токен отключён. Остальные токены покрывают все счета.';
+      await tell(id,note+' Откройте /tokens.').catch(()=>{});
+    }
+    return data;
+  }
+
+  function update(id) {
+    return lock(id,async()=>{
+      let data=db.get(id);
+      if (!data) return;
+      if (data.removing) return remove(id);
+      const m=await member(id);
+      if (left(m)) { forget(id);return; }
+      const now=Date.now();
+      if (needsUpdate(data,now) || (data.paused && day(data.checked)<day(now))) {
+        try {
+          data=await saveCheck(id,data,await refresh(id,data));
+        } catch {
+          console.warn('Сбой расчёта. Повтор при следующей проверке.');
+        }
+      }
+      await publish(id,data,m);
+    });
+  }
+
+  async function report(id,data) {
+    const m=await member(id);
+    if (left(m)) {forget(id);return;}
+    let text;
+    try {
+      const resolved=await refresh(id,data);
+      if (data.paused || data.recalculate || resolved.values.size!==data.connections.filter(c=>!c.disabled).length ||
+          JSON.stringify(resolved.ids)!==JSON.stringify(data.ids)) {
+        const updated=await saveCheck(id,data,resolved);
+        await publish(id,updated,m);
+      }
+      text=incomeText(await payoutReport(resolved));
+    } catch (e) {
+      text=e instanceof LinkError && e.code==='paused'?'Нет доступа ко всем счетам. Проверьте /tokens.':
+        'Не удалось получить все выплаты. Попробуйте /income позже.';
+    }
+    return tell(id,text,[[button('Моя доходность','status')],homeRow]);
+  }
+
+  async function menu(id,page=0) {
+    const {text,keyboard}=tokenMenu(db.get(id),page);
+    return tell(id,text,[...keyboard,homeRow]);
+  }
+
+  async function navigate(id,command) {
+    const data=db.get(id);
+    if (Object.hasOwn(guides,command)) return display(id,guides[command]);
+    if (command==='connect' || command==='add') return issue(id);
+    if (command==='tokens') return menu(id);
+    if (command==='disconnect') {
+      if (!data || data.removing) {
+        links.revoke(id);
+        return tell(id,'Активных подключений нет. Личные ссылки отключены.',back);
+      }
+      const ref=newRef();
+      confirmations.set(id,{ref,all:true,until:Date.now()+120000});
+      return tell(id,'Удалить все токены, историю и тег? Чтобы убрать один токен, откройте /tokens.',
+        [[button('Удалить всё','confirm:'+ref),button('Отмена','home')]]);
+    }
+    if (!data || data.removing) return display(id,home());
+    if (command==='income') return report(id,data);
+    if (command==='status') return tell(id,statusText(data),[
+      [button('Выплаты','income'),button('Как считаем','method')],manage,homeRow]);
+    return display(id,home(data));
+  }
+
+  async function privateMessage(msg) {
+    if (msg?.chat.type!=='private' || msg.from?.id!==msg.chat.id || msg.from.is_bot || msg.forward_origin || msg.via_bot) return;
+    const id=msg.chat.id;
+    const command=msg.text?.match(/^\/([a-z]+)(?:@[\w]+)?(?:\s|$)/)?.[1];
+    return lock(id,async()=>{
+      confirmations.delete(id);
+      if (!command) return tell(id,'Выберите действие в меню. Если отправили сюда токен, отзовите его в Т‑Банке.',back);
+      return navigate(id,command);
+    });
+  }
+
+  async function callback(q) {
+    const id=q.from?.id;
+    if (!id || q.from.is_bot || q.message?.chat?.type!=='private' || q.message.chat.id!==id) return;
+    await tg('answerCallbackQuery',{callback_query_id:q.id}).catch(()=>{});
+    return lock(id,async()=>{
+      const [op,ref]=String(q.data).split(':');
+      const confirmation=confirmations.get(id);
+      confirmations.delete(id);
+      if (['add','home','status','income','guide','help','method','privacy'].includes(op)) return navigate(id,op);
+      if (op==='page' && /^\d+$/.test(ref)) return menu(id,Number(ref));
+      if (op==='confirm' && confirmation?.all && confirmation.ref===ref && confirmation.until>Date.now())
+        return disconnect(id);
+      const data=db.get(id);
+      const slot=op==='confirm' && confirmation?.nonce===ref?confirmation.ref:ref;
+      const entry=data?.connections?.find(c=>c.ref===slot);
+      if (!entry) return tell(id,'Список изменился. Откройте /tokens ещё раз.');
+      if (op==='replace') return issue(id,entry);
+      if (op==='remove') {
+        const nonce=newRef();
+        const {text,keyboard}=removalMenu(entry,data.connections.length===1,nonce);
+        confirmations.set(id,{ref,nonce,until:Date.now()+120000});
+        return tell(id,text,keyboard);
+      }
+      if (op!=='confirm' || confirmation?.nonce!==ref || confirmation.until<=Date.now())
+        return tell(id,'Подтвердите удаление заново через /tokens.');
+      if (data.connections.length===1) return disconnect(id);
+      links.revoke(id);
+      const edit=editConnections(data,db.credentials(id),{mode:'remove',ref:slot});
+      let next=afterRemoval(data,edit);
+      next.version=(data.version ?? 0)+1;
+      db.put(id,next,edit.values);
+      try {
+        next=await saveCheck(id,next,await refresh(id,next));
+      } catch {
+        console.warn('Пересчёт после удаления отложен.');
+      }
+      try { await publish(id,next,await member(id)); }
+      catch {console.warn('Повторю обновление тега после удаления.');}
+      return tell(id,'Токен №'+entry.number+' удалён. Отзовите его в Т‑Банке.\n\n'+statusText(next));
+    });
+  }
+
+  return {connect,update,privateMessage,callback,leave:id=>lock(id,()=>forget(id))};
+}

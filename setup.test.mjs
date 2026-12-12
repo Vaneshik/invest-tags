@@ -66,3 +66,13 @@ test('explicit CHAT_ID still works and cannot be changed by link',async t=>{
   await s.handle(cmd());
   assert.equal(s.group,'-123');
 });
+
+test('a saved owner and group cannot silently change on restart',async t=>{
+  const {open}=fixture(t);
+  const s=open(link);
+  await s.handle(start());
+  await s.handle(cmd());
+  assert.throws(()=>open({OWNER_ID:'99'}));
+  assert.throws(()=>open({CHAT_ID:'-999'}));
+  assert.equal(open({OWNER_ID:'42',CHAT_ID:'-100'}).group,'-100');
+});

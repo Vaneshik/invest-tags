@@ -3,7 +3,7 @@ import {tmpdir} from 'node:os';
 import {mkdtempSync,readFileSync,unlinkSync,rmdirSync} from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {accounts,AccessError,measure,tag,flows,dietz,DAY,income} from './invest.mjs';
+import {accounts,AccessError,measure,tag,flows,dietz,DAY,income,needsUpdate} from './invest.mjs';
 import {incomeText,confirmConnection,statusText} from './messages.mjs';
 import {links,vault} from './vault.mjs';
 import {web} from './web.mjs';
@@ -61,17 +61,20 @@ test('encrypted storage survives restart, rejects a different key or chat, delet
   const filename=join(mkdtempSync(join(tmpdir(),'invest-test-')),'test.sqlite');
   t.after(()=>{unlinkSync(filename); rmdirSync(dirname(filename));});
   let db=vault(filename,key,'-1');
-  db.put(1,{token:'dummy'});
+  const data={connections:[{ref:'abc'}]};
+  const values=new Map([['abc','dummy']]);
+  assert.throws(()=>db.put(1,{token:'dummy'}));
+  db.put(1,data,values);
   db.close();
   assert.ok(!readFileSync(filename).includes('dummy'));
-  for (const wrong of [vault(filename,randomBytes(32),'-1'),vault(filename,key,'-2')]) {
-    assert.throws(()=>wrong.get(1));
-    wrong.close();
-  }
+  assert.throws(()=>vault(filename,randomBytes(32),'-1'));
+  assert.throws(()=>vault(filename,key,'-2'));
   db=vault(filename,key,'-1');
-  assert.deepEqual(db.get(1),{token:'dummy'});
-  db.purge(1);
-  assert.deepEqual(db.get(1),{removing:true});
+  assert.deepEqual(db.get(1),data);
+  assert.deepEqual(db.credentials(1),values);
+  db.purge(1,'old');
+  assert.deepEqual(db.get(1),{removing:true,published:'old'});
+  assert.equal(db.credentials(1).size,0);
   db.drop(1);
   assert.deepEqual(db.ids(),[]);
   db.close();
@@ -81,7 +84,7 @@ test('one-time form enforces origin, consent and no token reflection',async t=>{
   const calls=[];
   const notifications=[];
   const server=web(origin,pending,async (id,token)=>{
-    calls.push([id,token]);
+    calls.push([id,[...token]]);
     return confirmConnection(id,{ids:['account-id'],history:[{time:0}]},
       async (target,text)=>notifications.push({target,text}));
   },'ExampleBot');
@@ -108,7 +111,7 @@ test('one-time form enforces origin, consent and no token reflection',async t=>{
   assert.equal(receipt.username,'ExampleBot');
   assert.doesNotMatch(JSON.stringify([receipt,notifications]),/fake-token-only|account-id/);
   assert.equal((await send(origin)).status,410);
-  assert.deepEqual(calls,[[12,'fake-token-only']]);
+  assert.deepEqual(calls,[[12,['fake-token-only']]]);
   assert.equal(notifications.length,1);
   assert.equal(notifications[0].target,12);
   assert.match(notifications[0].text,/подключены/);
@@ -152,4 +155,15 @@ test('count ordinary payouts once via portfolio value, adjust card distributions
   const movements=await flows(call,['a'],0,10);
   assert.deepEqual(movements.map(m=>m.amount),[-4,-5]);
   assert.equal(dietz({time:0,value:100},{time:10,value:109},movements),18);
+});
+
+test('connection during the day still gets a daily close, with catch-up after downtime',()=>{
+  const at=t=>Date.parse('2026-03-10T'+t+':00+03:00');
+  const data=time=>({estimated:[false,false],history:[{time}]});
+  assert.equal(needsUpdate(data(at('10:00')),at('21:59')),false);
+  assert.equal(needsUpdate(data(at('10:00')),at('22:00')),true);
+  assert.equal(needsUpdate(data(at('22:00')),at('23:30')),false);
+  assert.equal(needsUpdate(data(at('22:10')),at('21:52')+DAY),false);
+  assert.equal(needsUpdate(data(at('22:10')),at('22:05')+DAY),true);
+  assert.equal(needsUpdate(data(at('10:00')),at('00:01')+DAY),true);
 });

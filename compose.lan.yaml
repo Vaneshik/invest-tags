@@ -1,0 +1,8 @@
+# Requires Docker Compose 2.24.4+. DOMAIN is the host's LAN IPv4 address.
+services:
+  caddy:
+    ports: !override ["${DOMAIN:?Set LAN IP}:443:443"]
+    environment:
+      LAN_CIDR: ${LAN_CIDR:?Set private network}
+    volumes:
+      - ./Caddyfile.lan:/etc/caddy/Caddyfile:ro

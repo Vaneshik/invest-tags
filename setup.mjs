@@ -5,8 +5,11 @@ import {join} from 'node:path';
 export function setup({dir,me,tg,env=process.env}) {
   const read=name=>existsSync(join(dir,name)) ? readFileSync(join(dir,name),'utf8').trim() : '';
   const save=(name,value)=>writeFileSync(join(dir,name),value,{flag:'wx',mode:0o600});
-  let owner=env.OWNER_ID || read('owner-id');
-  let group=env.CHAT_ID || read('group-id');
+  const savedOwner=read('owner-id'), savedGroup=read('group-id');
+  if ((savedOwner && env.OWNER_ID && savedOwner!==env.OWNER_ID) ||
+      (savedGroup && env.CHAT_ID && savedGroup!==env.CHAT_ID)) throw new Error('Configured ID has changed');
+  let owner=env.OWNER_ID || savedOwner;
+  let group=env.CHAT_ID || savedGroup;
   const hash=env.OWNER_LINK_HASH;
   const until=Number(env.OWNER_LINK_EXPIRES);
   const allowLink=/^[0-9a-f]{64}$/.test(hash ?? '') && Number.isSafeInteger(until);
@@ -28,7 +31,7 @@ export function setup({dir,me,tg,env=process.env}) {
           console.log('Владелец подтверждён.');
         }
         if (!group) await notify(id,owner===String(id)
-          ? 'Ты владелец бота. Добавь меня администратором с правом управления тегами и отправь /setup в нужной группе от своего имени.'
+          ? 'Отправьте /setup в группе от своего имени. Боту нужно право администратора на управление тегами. Добавить бота и выдать право может любой администратор с такими полномочиями.'
           : 'Группа пока не настроена. Не отправляйте токены в чат.');
         return;
       }
