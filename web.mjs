@@ -7,7 +7,8 @@ export function web(origin,links,connect) {
   const js = readFileSync(new URL('./link.js',import.meta.url));
   return createServer({requestTimeout:15000},async (req,res) => {
     res.setHeader('Cache-Control','no-store');
-    res.setHeader('Referrer-Policy','no-referrer');
+    // no-referrer makes native POST forms send Origin: null, even on this site.
+    res.setHeader('Referrer-Policy','same-origin');
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     function send(status,body,type='text/plain') {
@@ -17,8 +18,9 @@ export function web(origin,links,connect) {
     if (req.method==='GET' && req.url==='/') return send(200,html,'text/html');
     if (req.method==='GET' && req.url==='/link.js') return send(200,js,'text/javascript');
     if (req.method!=='POST' || req.url!=='/connect') return send(404,'');
-    if (req.headers.origin!==origin || req.headers['content-type']!=='application/x-www-form-urlencoded')
-      return send(403,'');
+    const mediaType=req.headers['content-type']?.split(';',1)[0].trim().toLowerCase();
+    if (req.headers.origin!==origin || mediaType!=='application/x-www-form-urlencoded')
+      return send(403,'Не удалось подтвердить адрес страницы. Запросите /connect и откройте ссылку в обычном браузере.');
     try {
       let body='';
       for await (const chunk of req) {

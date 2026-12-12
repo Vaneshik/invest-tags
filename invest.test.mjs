@@ -82,13 +82,19 @@ test('one-time form enforces origin, consent and no token reflection',async t=>{
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(()=>server.close());
   const code=pending.issue(12);
-  const send=(source,consent='yes')=>fetch('http://127.0.0.1:'+server.address().port+'/connect',{
-    method:'POST',headers:{origin:source,'content-type':'application/x-www-form-urlencoded'},
+  const url='http://127.0.0.1:'+server.address().port;
+  const page=await fetch(url);
+  assert.equal(page.headers.get('referrer-policy'),'same-origin');
+  await page.text();
+  const send=(source,consent='yes',type='application/x-www-form-urlencoded')=>fetch(url+'/connect',{
+    method:'POST',headers:{origin:source,'content-type':type},
     body:new URLSearchParams({code,token:'fake-token-only',consent})
   });
   assert.equal((await send('https://other.invalid')).status,403);
+  assert.equal((await send('null')).status,403);
+  assert.equal((await send(origin,'yes','text/plain')).status,403);
   assert.equal((await send(origin,'no')).status,400);
-  const res=await send(origin);
+  const res=await send(origin,'yes','application/x-www-form-urlencoded; charset=UTF-8');
   assert.equal(res.status,200);
   assert.ok(!(await res.text()).includes('fake-token-only'));
   assert.equal((await send(origin)).status,410);
