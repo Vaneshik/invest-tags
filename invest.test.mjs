@@ -118,8 +118,8 @@ test('Telegram failure does not invalidate a completed link, dates use Moscow ti
   const data={ids:['a'],history:[{time:Date.parse('2026-12-11T22:30:00Z')}],returns:[null,null]};
   const result=await confirmConnection(1,data,async()=>{throw new Error('offline')});
   assert.equal(result.notified,false);
-  assert.deepEqual(result.dates,['11.01.2027','12.12.2027']);
-  assert.match(statusText(data),/копим историю до 11.01.2027/);
+  assert.deepEqual(result.values,['недоступно','недоступно']);
+  assert.match(statusText(data),/Снимки ожидаются с 11.01.2027/);
 });
 
 const op=(id,type,units,time,currency='rub')=>({

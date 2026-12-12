@@ -1,5 +1,13 @@
+import {reconstruct} from './history.mjs';
+
 export const DAY = 86400000;
 export const day = t => Math.floor((t + 3 * 3600000) / DAY);
+export function needsUpdate(data,now) {
+  if (!data.estimated) return true; // one-time upgrade of pre-backfill records
+  const last=day(data.history.at(-1).time);
+  const today=day(now);
+  return last<today-1 || (last<today && (now+3*3600000)%DAY>=22*3600000);
+}
 export class AccessError extends Error {}
 
 export async function post(url, body, headers = {}, timeout = 20000) {
@@ -15,7 +23,8 @@ export async function post(url, body, headers = {}, timeout = 20000) {
 
 export function client(token) {
   return async (method, body) => {
-    const service = method === 'GetAccounts' ? 'UsersService' : 'OperationsService';
+    const service = ({GetAccounts:'UsersService',GetCandles:'MarketDataService',
+      GetAccruedInterests:'InstrumentsService'})[method] ?? 'OperationsService';
     return post('https://invest-public-api.tbank.ru/rest/tinkoff.public.invest.api.contract.v1.'
       + service + '/' + method, body, {Authorization:'Bearer ' + token});
   };
@@ -37,10 +46,12 @@ function rub(m) {
   return Number(m.units) + (m.nano ?? 0) / 1e9;
 }
 
-export async function snapshot(call, ids) {
+export async function snapshot(call, ids, portfolios=[]) {
   let value = 0;
   for (const accountId of ids) {
-    value += rub((await call('GetPortfolio',{accountId,currency:'RUB'})).totalAmountPortfolio);
+    const portfolio=await call('GetPortfolio',{accountId,currency:'RUB'});
+    value += rub(portfolio.totalAmountPortfolio);
+    portfolios.push(portfolio);
   }
   return {time:Date.now(), value};
 }
@@ -54,7 +65,7 @@ const uncertain = ['INPUT_SECURITIES','OUTPUT_SECURITIES','TRANS_IIS_BS','TRANS_
 const payouts = ['COUPON','DIVIDEND','DIV_EXT'];
 
 async function* operations(call, ids, from, to, kinds) {
-  const operationTypes = kinds.map(x => 'OPERATION_TYPE_' + x);
+  const operationTypes = kinds?.map(x => 'OPERATION_TYPE_' + x);
   for (const accountId of ids) {
     let cursor = '';
     const seen = new Set();
@@ -64,7 +75,7 @@ async function* operations(call, ids, from, to, kinds) {
       seen.add(cursor);
       const page = await call('GetOperationsByCursor', {
         accountId, from:new Date(from).toISOString(), to:new Date(to).toISOString(),
-        cursor, limit:100, state:'OPERATION_STATE_EXECUTED', operationTypes,
+        cursor, limit:1000, state:'OPERATION_STATE_EXECUTED', operationTypes,
         withoutTrades:true
       });
       if (!Array.isArray(page.items) || typeof page.hasNext !== 'boolean') throw new Error('Page');
@@ -74,10 +85,11 @@ async function* operations(call, ids, from, to, kinds) {
         if (!Number.isFinite(time)) throw new Error('Date');
         if (time <= from || time > to) continue;
         const kind = op.type?.replace(/^OPERATION_TYPE_/, '');
-        if (!kinds.includes(kind)) throw new Error('Unexpected operation');
+        if (kinds && !kinds.includes(kind)) throw new Error('Unexpected operation');
         if (op.id && processed.has(op.id)) continue;
         if (op.id) processed.add(op.id);
-        yield {time,kind,payment:op.payment};
+        yield {time,kind,payment:op.payment,uid:op.instrumentUid,type:op.instrumentType,
+          quantity:Number(op.quantityDone)};
       }
       if (page.hasNext && !page.nextCursor) throw new Error('Cursor');
       cursor = page.hasNext ? page.nextCursor : '';
@@ -130,19 +142,43 @@ export function dietz(start, end, operations) {
 
 export async function measure(call, old) {
   const ids = await accounts(call);
-  const end = await snapshot(call, ids);
-  const history = JSON.stringify(old.ids) === JSON.stringify(ids)
-    ? old.history.filter(s => day(s.time) >= day(end.time)-365 && day(s.time) < day(end.time)) : [];
-  const starts = [30,365].map(n => history.find(s => day(end.time)-day(s.time) === n));
-  const first = starts[1] ?? starts[0];
-  const ops = first ? await flows(call, ids, first.time, end.time) : [];
-  return {ids,history:[...history,end],returns:starts.map(s => dietz(s,end,ops))};
+  const portfolios=[];
+  const current = await snapshot(call, ids, portfolios);
+  const prior = JSON.stringify(old.ids) === JSON.stringify(ids) ? old.history : [];
+  // Keep the original snapshot when upgrading an existing connection today.
+  const end = prior.find(s=>day(s.time)===day(current.time)) ?? current;
+  const history = prior.filter(s=>day(s.time)>=day(end.time)-365 && day(s.time)<day(end.time));
+  const windows=[30,365];
+  const starts=windows.map(n=>history.find(s=>day(end.time)-day(s.time)===n));
+  const targets=windows.map((n,i)=>starts[i]?.time ?? end.time-n*DAY);
+  const ops=await flows(call,ids,targets[1],end.time);
+  const estimated=[false,false];
+  const missing=targets.filter((t,i)=>!starts[i] && !ops.some(o=>o.time>t && o.amount===null));
+  if (missing.length && portfolios.every(p=>Array.isArray(p.positions))) {
+    try {
+      const ledger=[];
+      for await (const op of operations(call,ids,Math.min(...missing),current.time)) ledger.push(op);
+      for (const t of missing) {
+        const i=targets.indexOf(t);
+        const value=await reconstruct(call,portfolios,ledger,t);
+        if (value!=null) {
+          starts[i]={time:t,value};
+          estimated[i]=true;
+        }
+      }
+    } catch (e) {
+      if (e instanceof AccessError) throw e;
+      console.warn('История операций недоступна.');
+    }
+  }
+  const returns=starts.map(s=>dietz(s,end,ops));
+  return {ids,history:[...history,end],returns,estimated:estimated.map((x,i)=>x && returns[i]!=null)};
 }
 
-export function tag(returns) {
+export function tag(returns,estimated=[]) {
   if (returns.every(x => x == null)) return '';
   for (const digits of [1,0]) {
-    const text = returns.map((x,i) => {
+    const text = (estimated.some(Boolean)?'~':'')+returns.map((x,i) => {
       const prefix = i ? 'Г' : 'М';
       if (x == null) return prefix + '—';
       const n = Number(x.toFixed(digits));

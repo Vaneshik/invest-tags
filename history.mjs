@@ -1,0 +1,98 @@
+const DAY=86400000;
+const trades=new Set(['BUY','SELL','BUY_MARGIN','SELL_MARGIN']);
+const cashOnly=new Set([
+  'INPUT','INPUT_SWIFT','INPUT_ACQUIRING','INP_MULTI','OUTPUT','OUTPUT_SWIFT',
+  'OUTPUT_ACQUIRING','OUT_MULTI','COUPON','DIVIDEND','DIVIDEND_TRANSFER','OVERNIGHT',
+  'BROKER_FEE','SERVICE_FEE','MARGIN_FEE','SUCCESS_FEE','CASH_FEE','OUT_FEE',
+  'OUT_STAMP_DUTY','ADVICE_FEE','OTHER_FEE','TRACK_MFEE','TRACK_PFEE','OUTPUT_PENALTY',
+  'BOND_TAX','TAX','DIVIDEND_TAX','TAX_CORRECTION','BENEFIT_TAX','TAX_CORRECTION_COUPON',
+  'TAX_PROGRESSIVE','BOND_TAX_PROGRESSIVE','DIVIDEND_TAX_PROGRESSIVE',
+  'BENEFIT_TAX_PROGRESSIVE','TAX_CORRECTION_PROGRESSIVE'
+]);
+
+function number(x) {
+  if (x==null || !/^-?\d+$/.test(x.units) || !Number.isInteger(x.nano ?? 0)) throw new Error('Quotation');
+  return Number(x.units)+(x.nano ?? 0)/1e9;
+}
+function rub(x) {
+  if (x?.currency?.toLowerCase()!=='rub') throw new Error('Currency');
+  return number(x);
+}
+
+// Reverse executed trades in units, not lots. Payment already includes bond
+// accrued interest. Commissions, tax and income have their own signed payments.
+function holdings(portfolios,ledger,at) {
+  let cash=0;
+  const assets=new Map();
+  function add(uid,type,quantity) {
+    if (!uid || !['share','etf','bond'].includes(type) || !Number.isSafeInteger(quantity))
+      throw new Error('Unsupported asset');
+    const entry=assets.get(uid) ?? {uid,type,quantity:0};
+    if (entry.type!==type) throw new Error('Instrument changed');
+    entry.quantity+=quantity;
+    assets.set(uid,entry);
+  }
+  for (const p of portfolios) {
+    let check=0;
+    for (const pos of p.positions) {
+      const qty=number(pos.quantity);
+      const price=rub(pos.currentPrice);
+      if (pos.instrumentType==='currency') {
+        if (price!==1 || !(pos.ticker==='RUB' || pos.figi==='RUB000UTSTOM')) throw new Error('FX');
+        cash+=qty;
+      } else {
+        add(pos.instrumentUid,pos.instrumentType,qty);
+      }
+      check+=qty*(price+(pos.currentNkd?rub(pos.currentNkd):0));
+    }
+    const nav=rub(p.totalAmountPortfolio);
+    if (Math.abs(nav-check)>Math.max(1,Math.abs(nav)*0.001)) throw new Error('Unreconciled NAV');
+  }
+  for (const {time,kind,payment,uid,type,quantity} of ledger) {
+    if (time<=at) continue;
+    if (kind==='DIV_EXT') continue; // direct payment outside the portfolio
+    if (trades.has(kind)) {
+      if (!(quantity>0)) throw new Error('Missing execution');
+      add(uid,type,kind.startsWith('BUY')?-quantity:quantity);
+    } else if (!cashOnly.has(kind)) throw new Error('Unsupported movement');
+    cash-=rub(payment);
+  }
+  const positions=[...assets.values()].filter(p=>p.quantity!==0);
+  if (positions.some(p=>p.quantity<0)) throw new Error('Short or inconsistent position');
+  return {cash,positions};
+}
+
+async function closingPrice(call,{uid,type},at) {
+  const date=new Date(at+3*3600000).toISOString().slice(0,10);
+  const midnight=Date.parse(date+'T00:00:00Z');
+  const range={instrumentId:uid,from:new Date(midnight-10*DAY).toISOString(),
+    to:new Date(midnight+DAY-1).toISOString()};
+  const {candles}=await call('GetCandles',{...range,interval:'CANDLE_INTERVAL_DAY'});
+  const candle=candles.filter(c=>c.isComplete && Date.parse(c.time)<=midnight &&
+    Date.parse(c.time)>=midnight-10*DAY).sort((a,b)=>Date.parse(b.time)-Date.parse(a.time))[0];
+  const price=number(candle?.close);
+  if (!(price>0)) throw new Error('Price');
+  if (type!=='bond') return price;
+  const {accruedInterests}=await call('GetAccruedInterests',range);
+  const interest=accruedInterests.find(x=>x.date.slice(0,10)===date);
+  const nominal=number(interest?.nominal);
+  if (!(nominal>0)) throw new Error('Nominal');
+  return price*nominal/100 + number(interest.value);
+}
+
+export async function reconstruct(call,portfolios,ledger,at) {
+  try {
+    const {cash,positions}=holdings(portfolios,ledger,at);
+    let total=cash;
+    // Keep requests bounded. A missing quote invalidates the whole estimate.
+    for (let i=0;i<positions.length;i+=4) {
+      const chunk=positions.slice(i,i+4);
+      const values=await Promise.all(chunk.map(async p=>p.quantity*await closingPrice(call,p,at)));
+      total+=values.reduce((sum,v)=>sum+v,0);
+    }
+    if (!Number.isFinite(total) || total < -0.01) return null;
+    return Math.max(total,0);
+  } catch {
+    return null;
+  }
+}

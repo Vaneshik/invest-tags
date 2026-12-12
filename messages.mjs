@@ -5,10 +5,16 @@ const date=t=>new Date(t).toLocaleDateString('ru-RU',moscow);
 const stamp=t=>new Date(t).toLocaleString('ru-RU',moscow)+' МСК';
 const windows=[30,365];
 
+function percent(data,i) {
+  const value=data.returns?.[i];
+  if (value==null) return null;
+  return (data.estimated?.[i]?'~':'')+(value>0?'+':'')+value.toFixed(2)+'%';
+}
+
 export function receipt(data) {
   const first=data.history[0].time;
   return {count:data.ids.length,stamp:stamp(first),
-    dates:windows.map(days=>date(first+days*DAY))};
+    values:windows.map((_,i)=>percent(data,i) ?? 'недоступно')};
 }
 
 export async function confirmConnection(id,data,tell) {
@@ -18,9 +24,10 @@ export async function confirmConnection(id,data,tell) {
     'Счетов в расчёте — '+result.count+'. Доступ только для чтения.',
     'Первый снимок — '+result.stamp,
     '',
-    'Если данные будут доступны, тег обновится автоматически.',
-    'За 30 дней — с '+result.dates[0],
-    'За 365 дней — с '+result.dates[1],
+    'За 30 дней — '+result.values[0],
+    'За 365 дней — '+result.values[1],
+    data.published?'Тег — '+data.published:'Тег пока не установлен.',
+    'Обновление ежедневно после 22:00 МСК. ~ означает оценку по истории операций и котировкам.',
     '',
     '/income — купоны и дивиденды уже сейчас',
     '/status — доходность и состояние тега'
@@ -40,12 +47,14 @@ export function statusText(data) {
     const pct=data.returns[i];
     const start=data.history[0].time;
     const label=days+' дней — ';
-    if (pct!=null) return label+(pct>0?'+':'')+pct.toFixed(2)+'%';
-    if (day(last.time)-day(start)<days) return label+'копим историю до '+date(start+days*DAY);
+    if (pct!=null) return label+percent(data,i);
+    if (day(last.time)-day(start)<days) return label+'не удалось восстановить историю. Снимки ожидаются с '+date(start+days*DAY);
     return label+'нет снимка или точный расчёт недоступен';
   });
   return ['Счетов в расчёте — '+data.ids.length,'Последний снимок — '+stamp(last.time),'',
     ...values,data.published?'Тег — '+data.published:'Тег пока не установлен.',
+    'Обновление ежедневно после 22:00 МСК.',
+    ...(data.estimated?.some(Boolean)?['~ Оценка по операциям и ценам закрытия.']:[]),
     '','/income — купоны и дивиденды за 30 и 365 дней'].join('\n');
 }
 

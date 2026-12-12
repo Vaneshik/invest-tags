@@ -24,13 +24,13 @@ form.addEventListener('submit',async event=>{
       form.hidden=true;
       return;
     }
-    const {count,stamp,dates,notified,username}=await res.json();
+    const {count,stamp,values,notified,username}=await res.json();
     field('delivery').textContent=notified?'Бот отправил подтверждение в личные сообщения.':
       'Подключение сохранено. Сообщение в Telegram доставить не удалось. Повторно вводить токен не нужно.';
     field('count').textContent=count;
     field('stamp').textContent='Первый снимок — '+stamp;
-    field('month').textContent='с '+dates[0];
-    field('year').textContent='с '+dates[1];
+    field('month').textContent=values[0];
+    field('year').textContent=values[1];
     field('back').href='https://t.me/'+encodeURIComponent(username);
     field('entry').hidden=true;
     field('done').hidden=false;

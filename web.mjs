@@ -32,8 +32,8 @@ export function web(origin,links,connect,username) {
       if (!/^[!-~]{10,512}$/.test(token) || form.get('consent')!=='yes') return send(400,'Проверьте форму.');
       const id=links.consume(form.get('code'));
       if (!id) return send(410,'Ссылка недействительна. Запросите /connect ещё раз.');
-      const {count,stamp,dates,notified}=await connect(id,token);
-      send(200,JSON.stringify({count,stamp,dates,notified,username}),'application/json');
+      const {count,stamp,values,notified}=await connect(id,token);
+      send(200,JSON.stringify({count,stamp,values,notified,username}),'application/json');
     } catch (e) {
       send(400,e instanceof AccessError ?
         'Нужен отдельный токен только для чтения. Если вы ввели торговый токен, отзовите его в банке. Запросите /connect заново.' :

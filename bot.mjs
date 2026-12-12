@@ -1,7 +1,7 @@
 import {readFileSync} from 'node:fs';
 import {setTimeout as wait} from 'node:timers/promises';
 import {vault,links} from './vault.mjs';
-import {post,client,day,measure,tag,DAY,AccessError,accounts,income} from './invest.mjs';
+import {post,client,measure,tag,needsUpdate,AccessError,accounts,income} from './invest.mjs';
 import {confirmConnection,statusText,incomeText} from './messages.mjs';
 import {web} from './web.mjs';
 import {setup} from './setup.mjs';
@@ -37,8 +37,10 @@ const left=m=>['left','kicked'].includes(m.status) || (m.status==='restricted' &
 async function connect(id,token) {
   return lock(id,async()=>{
     if (db.get(id) || (await member(id)).status!=='member') throw new Error('Unavailable');
-    const data=await measure(client(token),{});
-    db.put(id,{token,...data,published:''});
+    const data={token,...await measure(client(token),{}),published:''};
+    db.put(id,data);
+    try { await publish(id,data,await member(id)); }
+    catch { console.warn('Повторю установку тега при следующей проверке.'); }
     return confirmConnection(id,data,tell);
   });
 }
@@ -59,9 +61,7 @@ async function update(id) {
   if (old.removing) return remove(id);
   const m=await member(id);
   if (left(m)) { db.drop(id); pending.revoke(id); return; }
-  const now=Date.now();
-  const last=old.history.at(-1).time;
-  if (day(last)<day(now) && (now+3*3600000)%DAY >= 22*3600000) {
+  if (needsUpdate(old,Date.now())) {
     try {
       Object.assign(old,await measure(client(old.token),old));
       db.put(id,old);
@@ -74,9 +74,13 @@ async function update(id) {
       console.warn('Сбой обновления портфеля. Повтор через 15 минут.');
     }
   }
+  await publish(id,old,m);
+}
+
+async function publish(id,old,m) {
   if (m.status!=='member') return;
-  const fresh=now-old.history.at(-1).time < 26*3600000;
-  const desired=fresh ? tag(old.returns) : '';
+  const fresh=!needsUpdate(old,Date.now()) || Date.now()-old.history.at(-1).time < 26*3600000;
+  const desired=fresh ? tag(old.returns,old.estimated) : '';
   if (desired!==old.published || (desired && m.tag!==desired)) {
     await setTag(id,desired);
     old.published=desired;
