@@ -7,7 +7,10 @@ services:
     security_opt: ["no-new-privileges:true"]
     environment:
       DOMAIN: ${DOMAIN:?Set DOMAIN}
-      CHAT_ID: ${CHAT_ID:?Set CHAT_ID}
+      CHAT_ID: ${CHAT_ID:-}
+      OWNER_ID: ${OWNER_ID:-}
+      OWNER_LINK_HASH: ${OWNER_LINK_HASH:-}
+      OWNER_LINK_EXPIRES: ${OWNER_LINK_EXPIRES:-}
     volumes:
       - database:/data
     secrets: [telegram, key]

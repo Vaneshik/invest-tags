@@ -3,14 +3,16 @@ import {setTimeout as wait} from 'node:timers/promises';
 import {vault,links} from './vault.mjs';
 import {post,client,day,measure,tag,DAY,AccessError} from './invest.mjs';
 import {web} from './web.mjs';
+import {setup} from './setup.mjs';
+import {dirname} from 'node:path';
 
 process.umask(0o077);
-const {DOMAIN,CHAT_ID,DATA_FILE='/data/users.sqlite'}=process.env;
-if (!/^[\w.-]+$/.test(DOMAIN ?? '') || !/^-\d+$/.test(CHAT_ID ?? '')) throw new Error('Check DOMAIN and CHAT_ID');
+const {DOMAIN,DATA_FILE='/data/users.sqlite'}=process.env;
+if (!/^[\w.-]+$/.test(DOMAIN ?? '')) throw new Error('Check DOMAIN');
 const origin='https://'+DOMAIN;
 const secret=name=>readFileSync('/run/secrets/'+name,'utf8').trim();
 const bot=secret('telegram');
-const db=vault(DATA_FILE,Buffer.from(secret('key'),'hex'),CHAT_ID);
+let db,CHAT_ID;
 const pending=links();
 const active=new Map();
 
@@ -111,8 +113,7 @@ async function message(msg) {
   return tell(id,'/connect — подключить счета\n/status — проверить расчёт\n/disconnect — удалить данные\nНе отправляйте токены в чат.');
 }
 
-async function poll() {
-  let offset=0;
+async function poll(binding,offset=0) {
   while (true) {
     try {
       const updates=await tg('getUpdates',{offset,timeout:25,allowed_updates:['message','chat_member']});
@@ -124,8 +125,12 @@ async function poll() {
             const id=change.new_chat_member.user.id;
             await lock(id,()=>{pending.revoke(id);db.drop(id);});
           }
-          if (u.message) await message(u.message);
+          if (u.message) {
+            if (u.message.chat.type==='private' && CHAT_ID) await message(u.message);
+            else await binding.handle(u.message);
+          }
         } catch { console.warn('Не удалось обработать событие Telegram.'); }
+        if (!CHAT_ID && binding.group) return offset;
       }
     } catch { console.warn('Ошибка опроса Telegram.'); await wait(5000); }
   }
@@ -143,11 +148,19 @@ async function schedule() {
 }
 
 async function main() {
-  for (const id of db.ids()) db.get(id);
   const me=await tg('getMe',{});
+  const binding=setup({dir:dirname(DATA_FILE),me,tg});
+  let offset=0;
+  if (!binding.group) {
+    console.log('Ожидается /setup от владельца.');
+    offset=await poll(binding);
+  }
+  CHAT_ID=binding.group;
+  db=vault(DATA_FILE,Buffer.from(secret('key'),'hex'),CHAT_ID);
+  for (const id of db.ids()) db.get(id);
   if (!(await member(me.id)).can_manage_tags) throw new Error('Tags');
   web(origin,pending,connect).listen(8080);
   console.log('Invest Tags запущен.');
-  await Promise.all([schedule(),poll()]);
+  await Promise.all([schedule(),poll(binding,offset)]);
 }
 main().catch(()=>{console.error('Проверьте секреты, хранилище и права бота в группе.');process.exit(1);});
