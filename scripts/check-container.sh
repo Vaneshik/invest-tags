@@ -18,6 +18,7 @@ for file in Caddyfile Caddyfile.lan; do
     caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 done
 # Test the externally issued certificate branch with an ephemeral key pair.
+# With all capabilities dropped, the validator must run as the file owner.
 (
   umask 077
   scratch=$(mktemp -d)
@@ -26,7 +27,8 @@ done
     -nodes -days 60 -subj /CN=tags.example.org -addext subjectAltName=DNS:tags.example.org \
     -keyout "$scratch/local.key" -out "$scratch/local.crt"
   docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-    --tmpfs /data:rw,noexec,nosuid,nodev,size=8m -e DOMAIN=tags.example.org -e LAN_CIDR \
+    --user "$(id -u):$(id -g)" --tmpfs "/data:rw,noexec,nosuid,nodev,size=8m,uid=$(id -u),gid=$(id -g),mode=0700" \
+    -e DOMAIN=tags.example.org -e LAN_CIDR \
     -e LAN_TLS="/scratch/local.crt /scratch/local.key" -v "$scratch:/scratch:ro" \
     -v "$PWD/Caddyfile.lan:/etc/caddy/Caddyfile:ro" "$caddy" \
     caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
