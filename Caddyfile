@@ -1,12 +1,21 @@
 {
 	admin off
+	servers {
+		protocols h1 h2
+		max_header_size 16KB
+		timeouts {
+			read_header 10s
+			read_body 20s
+			idle 90s
+		}
+	}
 	log default {
 		level WARN
 		exclude http.log.access http.log.error
 	}
 }
 
-{$DOMAIN} {
+{$SITE_SCHEME:https}://{$DOMAIN} {
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		-Server

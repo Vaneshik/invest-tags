@@ -17,6 +17,20 @@ for file in Caddyfile Caddyfile.lan; do
     -v "$PWD/$file:/etc/caddy/Caddyfile:ro" "$caddy" \
     caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 done
+# With TLS terminated on the host, expose HTTP on loopback only.
+DOMAIN=tags.example.org PROXY_PORT=18743 docker compose -f compose.yaml -f compose.proxy.yaml config --format json |
+  jq -e '
+    .services.bot.ports == null and .services.bot.environment.DOMAIN == "tags.example.org" and
+    .services.caddy.environment.SITE_SCHEME == "http" and
+    (.services.caddy.ports | length) == 1 and
+    (.services.caddy.ports[0] | .host_ip == "127.0.0.1" and .target == 80 and .published == "18743" and .protocol == "tcp") and
+    (.services.caddy.volumes | length == 1 and all(.target == "/etc/caddy/Caddyfile" and .read_only))' >/dev/null
+docker run --rm --network none --read-only --cap-drop ALL --cap-add NET_BIND_SERVICE \
+  --security-opt no-new-privileges --tmpfs /data:rw,noexec,nosuid,nodev,size=8m -e DOMAIN=tags.example.org -e SITE_SCHEME=http \
+  -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" "$caddy" \
+  caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile --validate |
+  jq -e '(.apps.http.servers | length == 1 and all(.listen == [":80"] and .protocols == ["h1","h2"])) and
+    .apps.tls.automation == null' >/dev/null
 # Test the externally issued certificate branch with an ephemeral key pair.
 # With all capabilities dropped, the validator must run as the file owner.
 (
@@ -65,3 +79,42 @@ for(const asset of ['/','/app','/link.js','/theme.css','/mark.svg']) assert.equa
 server.close();
 console.log('Container checks passed.');
 JS
+# Exercise the proxy and the real handlers together on isolated loopback.
+(
+  proxy=$(docker run --rm -d --network none --read-only --cap-drop ALL --cap-add NET_BIND_SERVICE \
+    --security-opt no-new-privileges --add-host bot:127.0.0.1 \
+    --tmpfs /data:rw,noexec,nosuid,nodev,size=8m --tmpfs /config:rw,noexec,nosuid,nodev,size=8m \
+    -e DOMAIN=tags.example.org -e SITE_SCHEME=http -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" "$caddy")
+  trap 'docker stop --time 2 "$proxy" >/dev/null' EXIT
+  docker run --rm -i --network "container:$proxy" --read-only --cap-drop ALL --security-opt no-new-privileges \
+    "$image" node --input-type=module <<'JS'
+import assert from 'node:assert/strict';
+import {request} from 'node:http';
+import {web} from './web.mjs';
+import {links} from './vault.mjs';
+const origin='https://tags.example.org';
+const app=web(origin,links(),null,'TestBot');
+await new Promise(r=>app.listen(8080,'127.0.0.1',r));
+const check=(path,body='',from=origin)=>new Promise((resolve,reject)=>{
+  const req=request({hostname:'127.0.0.1',path,agent:false,method:body?'POST':'GET',
+    headers:{host:'tags.example.org',origin:from,'content-type':'application/x-www-form-urlencoded'}},res=>{
+    res.resume();
+    res.on('end',()=>resolve(res));
+  });
+  req.setTimeout(5000,()=>req.destroy());
+  req.on('error',reject);
+  req.end(body);
+});
+try {
+  const page=await check('/app');
+  assert.equal(page.statusCode,200);
+  assert.equal(page.headers['cache-control'],'no-store, max-age=0');
+  assert.equal(page.headers['strict-transport-security'],'max-age=31536000');
+  assert.equal((await check('/link','init=synthetic')).statusCode,401);
+  assert.equal((await check('/link','init=synthetic','http://tags.example.org')).statusCode,403);
+  assert.equal((await check('/connect','code=invalid')).statusCode,410);
+  assert.equal((await check('/healthz')).statusCode,404);
+  console.log('Loopback reverse proxy checks passed.');
+} finally {app.close();}
+JS
+)
