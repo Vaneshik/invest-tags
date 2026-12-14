@@ -61,14 +61,16 @@ async function main() {
     job,
     offset = 0,
     lastPoll = Date.now();
+  let nextMenuAttempt = 0;
   function activate() {
+    nextMenuAttempt = 0;
     const key = readKey(secret('key'));
     try {
       db = vault(DATA_FILE, key, binding.group);
     } finally {
       key.fill(0);
     }
-    app = createApp({ db, links: pending, origin, chatId: binding.group, tg });
+    app = createApp({ db, links: pending, origin, chatId: binding.group, username: me.username, tg });
     job = schedule(app);
     console.log('Invest Tags запущен.');
   }
@@ -83,7 +85,6 @@ async function main() {
     { identify, begin: (...args) => app?.begin(...args) }
   );
   server.listen(8080);
-  let nextMenuAttempt = 0;
 
   async function handle(u) {
     try {
@@ -93,6 +94,7 @@ async function main() {
       if (u.callback_query && app) await app.callback(u.callback_query);
       if (u.message) {
         if (app && u.message.chat.type === 'private') await app.privateMessage(u.message);
+        else if (app && /^\/profit(?:@|\s|$)/i.test(u.message.text ?? '')) await app.groupMessage(u.message);
         else await binding.handle(u.message);
       }
     } catch {
@@ -103,7 +105,7 @@ async function main() {
   while (!stopping.signal.aborted) {
     if (Date.now() >= nextMenuAttempt) {
       try {
-        await registerMenu(tg, origin);
+        await registerMenu(tg, origin, binding.group);
         nextMenuAttempt = Infinity;
       } catch {
         console.warn('Меню команд временно недоступно. Повтор через 5 минут.');

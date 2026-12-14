@@ -45,7 +45,8 @@ function fixture(t) {
       return true;
     }
     if (method === 'answerCallbackQuery') return true;
-    if (method !== 'sendMessage' || params.chat_id !== id) throw new Error('Unexpected public message');
+    if (method !== 'sendMessage' || (params.chat_id !== id && params.chat_id !== '-123'))
+      throw new Error('Unexpected public message');
     messages.push(params);
   };
   const makeClient = token => async (method, body) => {
@@ -91,6 +92,7 @@ function fixture(t) {
     links: pending,
     origin: 'https://example.test',
     chatId: '-123',
+    username: 'TestBot',
     tg,
     makeClient,
   });
@@ -437,7 +439,7 @@ test('add and replace use Telegram Mini App buttons without bearer links', async
   assert.equal((await f.app.begin(f.id, ref)).mode, 'replace');
   await assert.rejects(f.app.begin(41, ref), { code: 'slot' });
   f.member.status = 'administrator';
-  await assert.rejects(f.app.begin(f.id), { code: 'membership' });
+  assert.equal((await f.app.begin(f.id)).mode, 'add');
 });
 
 test('a Telegram error is visible in the receipt and retried without another bank call', async t => {
@@ -468,7 +470,7 @@ test('promotion clears the published tag locally and demotion restores it', asyn
   assert.deepEqual(f.db.get(f.id).history, history);
   assert.equal(f.db.credentials(f.id).size, 1);
   await f.command('/status');
-  assert.match(f.last().text, /Тег пока не установлен/);
+  assert.match(f.last().text, /админов и владельца.*profit/);
   f.member.status = 'member';
   await f.app.update(f.id);
   assert.equal(f.member.tag, 'М+10.0% Г+10.0%');
@@ -517,4 +519,58 @@ test('an outage cannot keep an outdated return published indefinitely', async t 
   f.offline.clear();
   await f.app.update(f.id);
   assert.equal(f.member.tag, 'М+10.0% Г+10.0%');
+});
+test('admins and owners can connect and share only their own percentages in the bound chat', async t => {
+  const f = fixture(t);
+  f.member.status = 'administrator';
+  await f.command('/connect');
+  assert.ok(f.buttons()[0].web_app);
+  const receipt = await f.submit([A]);
+  assert.equal(receipt.noTag, true);
+  assert.match(f.last().text, /profit/);
+  f.member.status = 'creator';
+  await f.submit([B]);
+  assert.deepEqual(f.tags, []);
+  await f.command('/status');
+  assert.match(f.last().text, /40,00.*₽/);
+  const msg = {
+    chat: { type: 'supergroup', id: -123 },
+    from: { id: f.id },
+    text: '/profit@TestBot',
+    message_id: 37,
+  };
+  const n = f.messages.length;
+  for (const extra of [
+    { sender_chat: {} },
+    { via_bot: {} },
+    { forward_origin: {} },
+    { text: '/profit @someone' },
+    { text: '/profit@OtherBot' },
+    { chat: { id: -124, type: 'group' } },
+    { text: '/status' },
+  ])
+    await f.app.groupMessage({ ...msg, ...extra });
+  assert.equal(f.messages.length, n);
+  await f.app.groupMessage(msg);
+  assert.equal(f.last().chat_id, '-123');
+  assert.equal(f.last().reply_parameters.message_id, 37);
+  assert.equal(f.last().text, '30 дней — +3.64%\n365 дней — +3.64%');
+  const data = f.db.get(f.id);
+  data.history.at(-1).time -= 2 * DAY;
+  f.db.put(f.id, data);
+  await f.app.groupMessage({ ...msg, text: '/profit' });
+  assert.doesNotMatch(f.last().text, /%|₽/);
+  f.member.status = 'left';
+  await f.app.groupMessage(msg);
+  assert.equal(f.messages.length, n + 2);
+});
+
+test('profit hint is registered only for the configured chat', async () => {
+  const calls = [];
+  await registerMenu(async (m, b) => calls.push(b), 'https://example.test', '-123');
+  assert.deepEqual(calls[1].scope, { type: 'chat', chat_id: '-123' });
+  assert.deepEqual(
+    calls[1].commands.map(x => x.command),
+    ['profit']
+  );
 });

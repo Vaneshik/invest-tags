@@ -14,7 +14,13 @@ import { miniButtons } from '../web/mini.mjs';
 
 export const left = m => ['left', 'kicked'].includes(m.status) || (m.status === 'restricted' && !m.is_member);
 
-export function createApp({ db, links, origin, chatId, tg, makeClient }) {
+const eligible = m => ['member', 'administrator', 'creator'].includes(m.status);
+function reportable(data) {
+  const last = data?.history?.at(-1);
+  return last && !data.paused && !data.recalculate && !data.removing && Date.now() - last.time < 26 * 3600000;
+}
+
+export function createApp({ db, links, origin, chatId, tg, makeClient, username }) {
   const active = new Map();
   const confirmations = new Map();
 
@@ -49,11 +55,11 @@ export function createApp({ db, links, origin, chatId, tg, makeClient }) {
 
   async function publish(id, data, m) {
     const canTag = m.status === 'member';
-    const last = data.history.at(-1);
-    const fresh = last && Date.now() - last.time < 26 * 3600000;
-    const desired = canTag && !data.paused && !data.recalculate && fresh ? tag(data.returns) : '';
+    const roleChanged = !!data.noTag !== !canTag;
+    data.noTag = !canTag;
+    const desired = canTag && reportable(data) ? tag(data.returns) : '';
     const unchanged = desired === data.published && (!desired || m.tag === desired);
-    if (unchanged && !data.tagPending) return;
+    if (unchanged && !data.tagPending && !roleChanged) return;
     // Do not clear an unrelated tag when an estimate becomes unavailable.
     try {
       if (canTag && !unchanged && (desired || (data.published && m.tag === data.published)))
@@ -100,12 +106,12 @@ export function createApp({ db, links, origin, chatId, tg, makeClient }) {
       const old = db.get(id);
       if (old?.removing || action.first !== !old || action.version !== (old?.version ?? 0))
         throw new LinkError('stale');
-      if ((await member(id)).status !== 'member') throw new LinkError('membership');
+      if (!eligible(await member(id))) throw new LinkError('membership');
       const edit = editConnections(old, db.credentials(id), action, tokens);
       const resolved = await resolveConnections(edit, makeClient);
       const data = await calculate(old, resolved);
       const m = await member(id);
-      if (m.status !== 'member') throw new LinkError('membership');
+      if (!eligible(m)) throw new LinkError('membership');
       data.version = (old?.version ?? 0) + 1;
       data.checked = Date.now();
       db.put(id, data, resolved.values);
@@ -135,7 +141,7 @@ export function createApp({ db, links, origin, chatId, tg, makeClient }) {
       if (old?.removing) throw new LinkError('stale');
       const entry = slot && old?.connections.find(c => c.ref === slot);
       if (slot && !entry) throw new LinkError('slot');
-      if ((await member(id)).status !== 'member') throw new LinkError('membership');
+      if (!eligible(await member(id))) throw new LinkError('membership');
       const chat = await tg('getChat', { chat_id: chatId });
       const mode = entry ? 'replace' : 'add';
       const action = {
@@ -153,15 +159,14 @@ export function createApp({ db, links, origin, chatId, tg, makeClient }) {
   async function issue(id, entry) {
     const old = db.get(id);
     if (old?.removing) return tell(id, 'Идёт удаление. Повторите позже.');
-    if ((await member(id)).status !== 'member')
-      return tell(id, 'Тег доступен только обычным участникам группы.');
+    if (!eligible(await member(id))) return tell(id, 'Сначала вступите в подключённую группу.');
     const text = entry ? 'Заменить токен №' + entry.number : old ? 'Добавить токены' : 'Подключить счета';
     return tell(
       id,
       [
         text,
         'Откройте мини-приложение и вставьте токены с правом «Только чтение». Не отправляйте их в чат.',
-        'Бот заменит ваш тег в группе на доходность за 30 и 365 дней.',
+        'У участников обновится тег. Админы и владелец могут показать свои проценты командой /profit в группе.',
       ].join('\n\n'),
       [[button(text, entry ? 'replace:' + entry.ref : 'add')], guide, homeRow]
     );
@@ -256,13 +261,42 @@ export function createApp({ db, links, origin, chatId, tg, makeClient }) {
     }
     if (!data || data.removing) return display(id, home());
     if (command === 'income') return report(id, data);
-    if (command === 'status')
+    if (command === 'status' || command === 'profit')
       return tell(id, statusText(data), [
         [button('Выплаты', 'income'), button('Как считаем', 'method')],
         manage,
         homeRow,
       ]);
     return display(id, home(data));
+  }
+
+  async function groupMessage(msg) {
+    if (String(msg.chat.id) !== chatId || !['group', 'supergroup'].includes(msg.chat.type)) return;
+    if (!msg.from?.id || msg.from.is_bot || msg.sender_chat || msg.forward_origin || msg.via_bot) return;
+    const command = msg.text?.trim().toLowerCase();
+    if (command !== '/profit' && !(username && command === '/profit@' + username.toLowerCase())) return;
+    const id = msg.from.id;
+    return lock(id, async () => {
+      if (!eligible(await member(id))) return;
+      const data = db.get(id);
+      const values = reportable(data) ? data.returns : [];
+      const text = values.some(Number.isFinite)
+        ? [30, 365]
+            .map((days, i) => {
+              const v = values[i];
+              const pct = Number.isFinite(v) ? (v > 0 ? '+' : '') + v.toFixed(2) + '%' : '—';
+              return days + ' дней — ' + pct;
+            })
+            .join('\n')
+        : 'Нет свежего расчёта. Проверьте /status в личке бота.';
+      return tg('sendMessage', {
+        chat_id: chatId,
+        text,
+        protect_content: true,
+        reply_parameters: { message_id: msg.message_id },
+        ...(msg.is_topic_message ? { message_thread_id: msg.message_thread_id } : {}),
+      });
+    });
   }
 
   async function privateMessage(msg) {
@@ -335,5 +369,13 @@ export function createApp({ db, links, origin, chatId, tg, makeClient }) {
     });
   }
 
-  return { begin, connect, update, privateMessage, callback, leave: id => lock(id, () => forget(id)) };
+  return {
+    begin,
+    connect,
+    update,
+    groupMessage,
+    privateMessage,
+    callback,
+    leave: id => lock(id, () => forget(id)),
+  };
 }

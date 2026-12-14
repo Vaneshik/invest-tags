@@ -24,7 +24,7 @@ const errors = {
   format: 'Проверьте токен. Нужна одна строка без пробелов.',
   access:
     'Банк не подтвердил доступ только для чтения к брокерскому счёту или ИИС. Если вы ввели торговый токен, отзовите его в банке.',
-  membership: 'Для подключения нужно быть обычным участником группы.',
+  membership: 'Для подключения вступите в группу, в которой настроен бот.',
   temporary: 'Не удалось проверить все счета. Попробуйте позже.',
   blocked: 'Не удалось подтвердить адрес страницы. Закройте мини-приложение и откройте его снова в Telegram.',
   consent: 'Отметьте согласие на обработку данных.',
@@ -127,7 +127,7 @@ export function web(origin, links, connect, username, healthy = () => true, mini
         validateBatch(tokens, mode);
         if (!links.consume(code)) return fail(410, 'stale');
         const result = await connect(link.id, tokens, link.action);
-        const { count, stamp, values, notified, tokenCount, overlap, paused, added, tag, tagPending } =
+        const { count, stamp, values, notified, tokenCount, overlap, paused, added, tag, tagPending, noTag } =
           result;
         json(200, {
           count,
@@ -140,6 +140,7 @@ export function web(origin, links, connect, username, healthy = () => true, mini
           added,
           tag,
           tagPending,
+          noTag,
           username,
         });
       } catch (e) {

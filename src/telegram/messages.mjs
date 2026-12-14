@@ -27,6 +27,7 @@ export function receipt(data) {
     paused: !!data.paused,
     tag: data.published || '',
     tagPending: !!data.tagPending,
+    noTag: !!data.noTag,
     values: windows.map((_, i) => percent(data, i) ?? 'недоступно'),
   };
 }
@@ -49,6 +50,19 @@ function summary(data) {
   return lines;
 }
 
+function tagState(data) {
+  if (data.noTag)
+    return 'У админов и владельца нет тега. Отправьте /profit в группе, чтобы показать свои проценты.';
+  if (data.tagPending) return 'Обновление тега отложено. Бот повторит попытку.';
+  return data.published ? 'Тег — ' + data.published : 'Тег пока не установлен.';
+}
+
+const rubles = new Intl.NumberFormat('ru-RU', {
+  style: 'currency',
+  currency: 'RUB',
+  signDisplay: 'exceptZero',
+});
+
 export async function confirmConnection(id, data, tell, action = { mode: 'add' }, added = []) {
   const result = receipt(data);
   const heading =
@@ -67,11 +81,7 @@ export async function confirmConnection(id, data, tell, action = { mode: 'add' }
       '',
       'За 30 дней — ' + result.values[0],
       'За 365 дней — ' + result.values[1],
-      data.tagPending
-        ? 'Обновление тега отложено. Бот повторит попытку.'
-        : data.published
-          ? 'Тег — ' + data.published
-          : 'Тег пока не установлен.',
+      tagState(data),
       'Обновление ежедневно после 22:00 МСК. ~ означает оценку по истории операций и котировкам.'
     );
   lines.push('', '/tokens — управление доступом', '/income — купоны и дивиденды', '/status — доходность');
@@ -98,6 +108,11 @@ export function statusText(data) {
     const pct = percent(data, i);
     const start = data.history[0].time;
     const label = days + ' дней — ';
+    const profit = data.profits?.[i];
+    if (Number.isFinite(profit)) {
+      const amount = (data.estimated?.[i] ? '~' : '') + rubles.format(profit);
+      return label + amount + (pct ? ' (' + pct.replace(/^~/, '') + ')' : ' (процент недоступен)');
+    }
     if (pct != null) return label + pct;
     if (day(last.time) - day(start) < days)
       return label + 'не удалось восстановить историю. Снимки ожидаются с ' + date(start + days * DAY);
@@ -108,11 +123,8 @@ export function statusText(data) {
     'Последний снимок — ' + stamp(last.time),
     '',
     ...values,
-    data.tagPending
-      ? 'Обновление тега отложено. Бот повторит попытку.'
-      : data.published
-        ? 'Тег — ' + data.published
-        : 'Тег пока не установлен.',
+    'Пополнения и выводы исключены. Результат включает изменение цены открытых позиций.',
+    tagState(data),
     'Обновление ежедневно после 22:00 МСК.',
     ...(data.estimated?.some(Boolean) ? ['~ Оценка по операциям и ценам закрытия.'] : []),
     '',

@@ -9,7 +9,7 @@ export function needsUpdate(data, now) {
   // Compute the most recent scheduled cutoff, including missed runs.
   const due = day(now - 22 * 3600000) * DAY + 19 * 3600000;
   if (data.paused) return (data.checked ?? 0) < due;
-  if (!data.estimated) return true; // one-time upgrade of pre-backfill records
+  if (!data.estimated || !data.profits) return true; // one-time upgrade of pre-backfill records
   return (data.history.at(-1)?.time ?? 0) < due;
 }
 export async function accounts(call) {
@@ -142,6 +142,10 @@ export async function income(call, ids, to = Date.now()) {
 
 // Modified Dietz across the combined portfolio, with time-weighted cash flows.
 export function dietz(start, end, operations) {
+  return performanceFor(start, end, operations)?.percent ?? null;
+}
+
+function performanceFor(start, end, operations) {
   if (!start || end.time <= start.time) return null;
   let net = 0,
     capital = start.value;
@@ -161,11 +165,11 @@ export function dietz(start, end, operations) {
   // Cancellation can leave a tiny nonzero base or profit. Bound roundoff
   // relative to the terms being summed, so small portfolios still work.
   const tolerance = Number.EPSILON * (count + 3);
-  if (!(capital > tolerance * capitalScale) || !Number.isFinite(profitScale)) return null;
-  const profit = end.value - start.value - net;
-  if (Math.abs(profit) <= tolerance * profitScale) return 0;
-  const pct = (100 * profit) / capital;
-  return Number.isFinite(pct) ? pct : null;
+  if (!Number.isFinite(profitScale)) return null;
+  const raw = end.value - start.value - net;
+  const profit = Math.abs(raw) <= tolerance * profitScale ? 0 : raw;
+  const pct = capital > tolerance * capitalScale ? (100 * profit) / capital : null;
+  return { profit, percent: Number.isFinite(pct) ? pct : null };
 }
 
 // A change of token alone must not reset history. When accounts are removed,
@@ -213,12 +217,15 @@ export async function measure(call, old, verifiedIds) {
       console.warn('История операций недоступна.');
     }
   }
-  const returns = starts.map(s => dietz(s, end, ops));
+  const results = starts.map(s => performanceFor(s, end, ops));
+  const returns = results.map(r => r?.percent ?? null);
+  const profits = results.map(r => r?.profit ?? null);
   return {
     ids,
     history: [...history, end],
     returns,
-    estimated: estimated.map((x, i) => x && returns[i] != null),
+    profits,
+    estimated: estimated.map((x, i) => x && profits[i] != null),
   };
 }
 

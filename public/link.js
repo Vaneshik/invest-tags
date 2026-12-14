@@ -252,7 +252,11 @@
       el('delivery').textContent = data.notified
         ? 'Бот отправил подтверждение в Telegram.'
         : 'Всё сохранено. Telegram не подтвердил доставку сообщения. Повторять подключение не нужно.';
-      el('tag').textContent = data.tagPending ? 'обновляется' : data.tag || 'не установлен';
+      el('tag').textContent = data.noTag
+        ? '/profit в чате'
+        : data.tagPending
+          ? 'обновляется'
+          : data.tag || 'не установлен';
       el('count').textContent = data.count;
       el('total').textContent = data.tokenCount;
       data.values.forEach((value, i) => {
@@ -262,6 +266,8 @@
         if (value.includes('+')) target.classList.add('positive');
       });
       const notes = [];
+      if (data.noTag)
+        notes.push('Администраторы и владелец могут показать свои проценты командой /profit в группе.');
       if (data.overlap) notes.push('Повторяющиеся счета учтены один раз.');
       if (data.paused) notes.push('Для части счетов нужен новый доступ. Публикация приостановлена.');
       else if (data.stamp) notes.push('Снимок — ' + data.stamp + '.');

@@ -137,7 +137,7 @@ test('first connection uses both historical closes and later prefers actual snap
     assert.equal(count, 2);
     assert.deepEqual(first.estimated, [true, true]);
     assert.equal(tag(first.returns), 'М+13.3% Г-15.0%');
-    assert.match(statusText(first), /~\+13.33%/);
+    assert.match(statusText(first), /~\+40,00\s₽ \(\+13\.33%\)/);
     assert.deepEqual(receipt(first).values, ['~+13.33%', '~-15.00%']);
     const next = await measure(call, { ids: ['a'], history: [{ time: end - 30 * DAY, value: 340 }] });
     assert.equal(count, 3);
@@ -153,6 +153,8 @@ test('migrate an existing account immediately, then refresh once after 22:00 Mos
   const record = { history: [{ time }] };
   assert.equal(needsUpdate(record, time), true);
   record.estimated = [true, true];
+  assert.equal(needsUpdate(record, time), true);
+  record.profits = [5, 10];
   assert.equal(needsUpdate(record, time + 1000), false);
   assert.equal(needsUpdate(record, Date.parse('2026-12-13T18:59:59Z')), false);
   const due = Date.parse('2026-12-13T19:00:00Z');
