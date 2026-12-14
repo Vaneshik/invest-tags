@@ -93,6 +93,19 @@ export async function confirmConnection(id, data, tell, action = { mode: 'add' }
   }
 }
 
+const missingReason = {
+  currency: 'для расчёта не хватает валютной оценки',
+  transfer: 'не удалось оценить перевод или движение средств',
+  quantity: 'не сходится количество бумаг на начало периода',
+  balance: 'не сходится стоимость портфеля',
+  movement: 'в истории есть неподдерживаемая операция',
+  positions: 'не удалось восстановить состав портфеля',
+  quote: 'нет цены закрытия для одной из позиций',
+  bond: 'не удалось оценить облигацию с учётом купона',
+  history: 'не удалось загрузить историю за период',
+  capital: 'нет положительной базы для расчёта процента',
+};
+
 export function statusText(data) {
   const intro = summary(data);
   if (data.paused)
@@ -114,6 +127,8 @@ export function statusText(data) {
       return label + amount + (pct ? ' (' + pct.replace(/^~/, '') + ')' : ' (процент недоступен)');
     }
     if (pct != null) return label + pct;
+    const reason = missingReason[data.reasons?.[i]];
+    if (reason) return label + reason;
     if (day(last.time) - day(start) < days)
       return label + 'не удалось восстановить историю. Снимки ожидаются с ' + date(start + days * DAY);
     return label + 'нет снимка или точный расчёт недоступен';

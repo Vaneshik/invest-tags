@@ -9,7 +9,7 @@ export function needsUpdate(data, now) {
   // Compute the most recent scheduled cutoff, including missed runs.
   const due = day(now - 22 * 3600000) * DAY + 19 * 3600000;
   if (data.paused) return (data.checked ?? 0) < due;
-  if (!data.estimated || !data.profits) return true; // one-time upgrade of pre-backfill records
+  if (!data.estimated || !data.profits || (!data.reasons && data.returns?.includes(null))) return true; // one-time upgrade of pre-backfill records
   return (data.history.at(-1)?.time ?? 0) < due;
 }
 export async function accounts(call) {
@@ -94,6 +94,7 @@ async function* operations(call, ids, from, to, kinds) {
           kind,
           payment: op.payment,
           uid: op.instrumentUid,
+          positionUid: op.positionUid,
           type: op.instrumentType,
           quantity: Number(op.quantityDone),
         };
@@ -113,7 +114,7 @@ export async function flows(call, ids, from, to) {
   ])) {
     const sign = inputs.includes(kind) ? 1 : outputs.includes(kind) ? -1 : 0;
     const amount = sign && payment?.currency?.toLowerCase() === 'rub' ? sign * Math.abs(rub(payment)) : null;
-    result.push({ time, amount });
+    result.push({ time, amount, ...(amount === null ? { reason: sign ? 'currency' : 'transfer' } : {}) });
   }
   return result;
 }
@@ -199,14 +200,17 @@ export async function measure(call, old, verifiedIds) {
   const targets = windows.map((n, i) => starts[i]?.time ?? end.time - n * DAY);
   const ops = await flows(call, ids, targets[1], end.time);
   const estimated = [false, false];
-  const missing = targets.filter((t, i) => !starts[i] && !ops.some(o => o.time > t && o.amount === null));
+  const reasons = targets.map(t => ops.find(o => o.time > t && o.amount === null)?.reason ?? null);
+  const missing = targets.filter((t, i) => !starts[i] && !reasons[i]);
   if (missing.length && portfolios.every(p => Array.isArray(p.positions))) {
     try {
       const ledger = [];
       for await (const op of operations(call, ids, Math.min(...missing), current.time)) ledger.push(op);
       for (const t of missing) {
         const i = targets.indexOf(t);
-        const value = await reconstruct(call, portfolios, ledger, t);
+        const value = await reconstruct(call, portfolios, ledger, t, code => {
+          reasons[i] = code;
+        });
         if (value != null) {
           starts[i] = { time: t, value };
           estimated[i] = true;
@@ -225,6 +229,9 @@ export async function measure(call, old, verifiedIds) {
     history: [...history, end],
     returns,
     profits,
+    reasons: returns.map((pct, i) =>
+      pct != null ? null : (reasons[i] ?? (starts[i] ? 'capital' : 'history'))
+    ),
     estimated: estimated.map((x, i) => x && profits[i] != null),
   };
 }

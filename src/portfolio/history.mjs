@@ -54,13 +54,17 @@ function rub(x) {
 function holdings(portfolios, ledger, at) {
   let cash = 0;
   const assets = new Map();
-  function add(uid, type, quantity) {
+  // A position can trade under several instrument IDs (different trading modes).
+  // Net units by position, but use an actual instrument ID to request quotes.
+  function add(uid, type, quantity, positionUid) {
     if (!uid || !['share', 'etf', 'bond'].includes(type) || !Number.isSafeInteger(quantity))
       throw new Error('Unsupported asset');
-    const entry = assets.get(uid) ?? { uid, type, quantity: 0 };
+    const key = positionUid ? 'position:' + positionUid : 'instrument:' + uid;
+    const entry = assets.get(key) ?? { uid, type, quantity: 0, alternatives: new Set() };
+    if (uid !== entry.uid) entry.alternatives.add(uid);
     if (entry.type !== type) throw new Error('Instrument changed');
     entry.quantity += quantity;
-    assets.set(uid, entry);
+    assets.set(key, entry);
   }
   for (const p of portfolios) {
     let check = 0;
@@ -71,19 +75,19 @@ function holdings(portfolios, ledger, at) {
         if (price !== 1 || !(pos.ticker === 'RUB' || pos.figi === 'RUB000UTSTOM')) throw new Error('FX');
         cash += qty;
       } else {
-        add(pos.instrumentUid, pos.instrumentType, qty);
+        add(pos.instrumentUid, pos.instrumentType, qty, pos.positionUid);
       }
       check += qty * (price + (pos.currentNkd ? rub(pos.currentNkd) : 0));
     }
     const nav = rub(p.totalAmountPortfolio);
     if (Math.abs(nav - check) > Math.max(1, Math.abs(nav) * 0.001)) throw new Error('Unreconciled NAV');
   }
-  for (const { time, kind, payment, uid, type, quantity } of ledger) {
+  for (const { time, kind, payment, uid, positionUid, type, quantity } of ledger) {
     if (time <= at) continue;
     if (kind === 'DIV_EXT') continue; // direct payment outside the portfolio
     if (trades.has(kind)) {
       if (!(quantity > 0)) throw new Error('Missing execution');
-      add(uid, type, kind.startsWith('BUY') ? -quantity : quantity);
+      add(uid, type, kind.startsWith('BUY') ? -quantity : quantity, positionUid);
     } else if (!cashOnly.has(kind)) throw new Error('Unsupported movement');
     cash -= rub(payment);
   }
@@ -117,26 +121,45 @@ async function closingPrice(call, { uid, type }, at) {
   return (price * nominal) / 100 + number(interest.value);
 }
 
-export async function reconstruct(call, portfolios, ledger, at) {
+async function positionPrice(call, position, at) {
+  for (const uid of [position.uid, ...position.alternatives]) {
+    try {
+      return await closingPrice(call, { uid, type: position.type }, at);
+    } catch (error) {
+      if (error instanceof AccessError) throw error;
+    }
+  }
+  throw new Error('No historical price');
+}
+
+export async function reconstruct(call, portfolios, ledger, at, report = () => {}) {
+  const fail = code => {
+    report(code);
+    return null;
+  };
   let state;
   try {
     state = holdings(portfolios, ledger, at);
-  } catch {
-    return null;
+  } catch (error) {
+    if (error.message === 'Currency' || error.message === 'FX') return fail('currency');
+    if (error.message === 'Unsupported movement') return fail('movement');
+    if (error.message === 'Short or inconsistent position') return fail('quantity');
+    if (error.message === 'Unreconciled NAV') return fail('balance');
+    return fail('positions');
   }
   const { cash, positions } = state;
   let total = cash;
   for (let i = 0; i < positions.length; i += 4) {
     const chunk = positions.slice(i, i + 4);
     // A missing quote must not hide a concurrent authorization failure.
-    const prices = await Promise.allSettled(chunk.map(p => closingPrice(call, p, at)));
+    const prices = await Promise.allSettled(chunk.map(p => positionPrice(call, p, at)));
     const denied = prices.find(p => p.status === 'rejected' && p.reason instanceof AccessError);
     if (denied) throw denied.reason;
     for (const [j, price] of prices.entries()) {
-      if (price.status === 'rejected') return null;
+      if (price.status === 'rejected') return fail(chunk[j].type === 'bond' ? 'bond' : 'quote');
       total += chunk[j].quantity * price.value;
     }
   }
-  if (!Number.isFinite(total) || total < -0.01) return null;
+  if (!Number.isFinite(total) || total < -0.01) return fail('balance');
   return Math.max(total, 0);
 }

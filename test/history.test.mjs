@@ -162,3 +162,65 @@ test('migrate an existing account immediately, then refresh once after 22:00 Mos
   record.history.push({ time: due });
   assert.equal(needsUpdate(record, due + 60000), false);
 });
+test('net different trading modes by position, query historical prices by instrument', async () => {
+  const pos = { ...asset('share', 3, 100), positionUid: 'same' };
+  const portfolio = { positions: [pos, cash(100)], totalAmountPortfolio: money(400) };
+  const traded = {
+    type: 'OPERATION_TYPE_BUY',
+    instrumentUid: 'other',
+    positionUid: 'same',
+    instrumentType: 'share',
+    quantityDone: '2',
+    payment: money(-180),
+    date: new Date(Date.now() - 60 * DAY).toISOString(),
+  };
+  const call = async (method, body) => {
+    if (method === 'GetPortfolio') return portfolio;
+    if (method === 'GetOperationsByCursor')
+      return { items: body.operationTypes ? [] : [traded], hasNext: false };
+    assert.equal(method, 'GetCandles');
+    assert.ok(['share', 'other'].includes(body.instrumentId));
+    return {
+      candles:
+        body.instrumentId === 'share' && Date.parse(body.from) < Date.now() - 300 * DAY
+          ? []
+          : [candle(body.from, 80)],
+    };
+  };
+  const data = await measure(call, {}, ['a']);
+  assert.deepEqual(data.profits, [60, 40]);
+  assert.deepEqual(data.reasons, [null, null]);
+  assert.equal(needsUpdate(data, Date.now()), false);
+  traded.positionUid = 'different';
+  const invalid = await measure(call, {}, ['a']);
+  assert.equal(invalid.returns[1], null);
+  assert.equal(invalid.reasons[1], 'quantity');
+  assert.match(statusText(invalid), /не сходится количество бумаг/);
+  assert.equal(needsUpdate(invalid, invalid.history[0].time), false);
+  delete invalid.reasons;
+  assert.equal(needsUpdate(invalid, invalid.history[0].time), true);
+});
+
+test('a trade under another mode can account for the entire current position', async () => {
+  const pos = { ...asset('share', 2, 100), positionUid: 'same' };
+  const trades = [
+    {
+      time: at + 1,
+      kind: 'BUY',
+      quantity: 2,
+      uid: 'second',
+      type: 'share',
+      positionUid: 'same',
+      payment: money(-170),
+    },
+  ];
+  assert.equal(
+    await reconstruct(
+      async () => assert.fail('no residual holding'),
+      [{ positions: [pos], totalAmountPortfolio: money(200) }],
+      trades,
+      at
+    ),
+    170
+  );
+});
