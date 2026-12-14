@@ -9,6 +9,7 @@ export function needsUpdate(data, now) {
   // Compute the most recent scheduled cutoff, including missed runs.
   const due = day(now - 22 * 3600000) * DAY + 19 * 3600000;
   if (data.paused) return (data.checked ?? 0) < due;
+  if (data.reasons?.includes('currency') && !data.fxChecked) return true;
   if (!data.estimated || !data.profits || (!data.reasons && data.returns?.includes(null))) return true; // one-time upgrade of pre-backfill records
   return (data.history.at(-1)?.time ?? 0) < due;
 }
@@ -229,6 +230,7 @@ export async function measure(call, old, verifiedIds) {
     history: [...history, end],
     returns,
     profits,
+    fxChecked: true,
     reasons: returns.map((pct, i) =>
       pct != null ? null : (reasons[i] ?? (starts[i] ? 'capital' : 'history'))
     ),

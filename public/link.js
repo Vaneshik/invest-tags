@@ -261,7 +261,7 @@
       el('total').textContent = data.tokenCount;
       data.values.forEach((value, i) => {
         const target = el(i ? 'year' : 'month');
-        target.textContent = value.replace(/^~/, '');
+        target.textContent = value;
         if (value.includes('-')) target.classList.add('negative');
         if (value.includes('+')) target.classList.add('positive');
       });
@@ -271,9 +271,6 @@
       if (data.overlap) notes.push('Повторяющиеся счета учтены один раз.');
       if (data.paused) notes.push('Для части счетов нужен новый доступ. Публикация приостановлена.');
       else if (data.stamp) notes.push('Снимок — ' + data.stamp + '.');
-      const periods = data.values.flatMap((x, i) => (x.startsWith('~') ? [i ? 365 : 30] : []));
-      if (periods.length)
-        notes.push('За ' + periods.join(' и ') + ' дней дана оценка по операциям и котировкам.');
       el('explanation').textContent = notes.join(' ');
       document.title = el('success').textContent + ' · Invest Tags';
       show('done');

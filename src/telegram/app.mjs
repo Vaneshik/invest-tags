@@ -288,7 +288,9 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username 
               return days + ' дней — ' + pct;
             })
             .join('\n')
-        : 'Нет свежего расчёта. Проверьте /status в личке бота.';
+        : reportable(data)
+          ? 'Пока не удалось рассчитать проценты. Причина — в /status в личке бота.'
+          : 'Нет свежего расчёта. Проверьте /status в личке бота.';
       return tg('sendMessage', {
         chat_id: chatId,
         text,

@@ -15,6 +15,8 @@ const cashOnly = new Set([
   'DIVIDEND',
   'DIVIDEND_TRANSFER',
   'OVERNIGHT',
+  'ACCRUING_VARMARGIN',
+  'WRITING_OFF_VARMARGIN',
   'BROKER_FEE',
   'SERVICE_FEE',
   'MARGIN_FEE',
@@ -57,7 +59,12 @@ function holdings(portfolios, ledger, at) {
   // A position can trade under several instrument IDs (different trading modes).
   // Net units by position, but use an actual instrument ID to request quotes.
   function add(uid, type, quantity, positionUid) {
-    if (!uid || !['share', 'etf', 'bond'].includes(type) || !Number.isSafeInteger(quantity))
+    const currency = type === 'currency';
+    if (
+      !uid ||
+      (!currency && !['share', 'etf', 'bond'].includes(type)) ||
+      !(currency ? Number.isFinite(quantity) : Number.isSafeInteger(quantity))
+    )
       throw new Error('Unsupported asset');
     const key = positionUid ? 'position:' + positionUid : 'instrument:' + uid;
     const entry = assets.get(key) ?? { uid, type, quantity: 0, alternatives: new Set() };
@@ -71,8 +78,8 @@ function holdings(portfolios, ledger, at) {
     for (const pos of p.positions) {
       const qty = number(pos.quantity);
       const price = rub(pos.currentPrice);
-      if (pos.instrumentType === 'currency') {
-        if (price !== 1 || !(pos.ticker === 'RUB' || pos.figi === 'RUB000UTSTOM')) throw new Error('FX');
+      if (pos.instrumentType === 'currency' && (pos.ticker === 'RUB' || pos.figi === 'RUB000UTSTOM')) {
+        if (price !== 1) throw new Error('FX');
         cash += qty;
       } else {
         add(pos.instrumentUid, pos.instrumentType, qty, pos.positionUid);
@@ -87,7 +94,13 @@ function holdings(portfolios, ledger, at) {
     if (kind === 'DIV_EXT') continue; // direct payment outside the portfolio
     if (trades.has(kind)) {
       if (!(quantity > 0)) throw new Error('Missing execution');
-      add(uid, type, kind.startsWith('BUY') ? -quantity : quantity, positionUid);
+      const units = kind.startsWith('BUY') ? -quantity : quantity;
+      if (type === 'futures' || type === 'future') {
+        // Futures settle through variation margin. Trade notional is not a cash flow.
+        // At the start boundary, use the last settled cash balance.
+        continue;
+      }
+      add(uid, type, units, positionUid);
     } else if (!cashOnly.has(kind)) throw new Error('Unsupported movement');
     cash -= rub(payment);
   }
@@ -101,17 +114,31 @@ async function closingPrice(call, { uid, type }, at) {
   const midnight = Date.parse(date + 'T00:00:00Z');
   // The Moscow date rolls over three hours before its UTC candle timestamp.
   const cutoff = Math.min(at, midnight);
-  const earliest = midnight - 10 * DAY;
+  const earliest = midnight - (type === 'currency' ? 31 : 10) * DAY;
   const range = {
     instrumentId: uid,
     from: new Date(earliest).toISOString(),
     to: new Date(midnight + DAY - 1).toISOString(),
   };
   const { candles } = await call('GetCandles', { ...range, interval: 'CANDLE_INTERVAL_DAY' });
-  const candle = candles
+  const completed = candles
     .filter(c => c.isComplete && Date.parse(c.time) <= cutoff && Date.parse(c.time) >= earliest)
-    .sort((a, b) => Date.parse(b.time) - Date.parse(a.time))[0];
-  const price = number(candle?.close);
+    .sort((a, b) => Date.parse(b.time) - Date.parse(a.time));
+  if (type === 'currency') {
+    const rates = completed.filter(c => {
+      try {
+        return number(c.close) > 0;
+      } catch {
+        return false;
+      }
+    });
+    if (!rates.length) throw new Error('FX');
+    if (Date.parse(rates[0].time) >= midnight - 10 * DAY) return number(rates[0].close);
+    // Thinly traded pairs: smooth stale prices using only preceding sessions.
+    const recent = rates.slice(0, 5);
+    return recent.reduce((sum, c) => sum + number(c.close), 0) / recent.length;
+  }
+  const price = number(completed[0]?.close);
   if (!(price > 0)) throw new Error('Price');
   if (type !== 'bond') return price;
   const { accruedInterests } = await call('GetAccruedInterests', range);
@@ -156,7 +183,10 @@ export async function reconstruct(call, portfolios, ledger, at, report = () => {
     const denied = prices.find(p => p.status === 'rejected' && p.reason instanceof AccessError);
     if (denied) throw denied.reason;
     for (const [j, price] of prices.entries()) {
-      if (price.status === 'rejected') return fail(chunk[j].type === 'bond' ? 'bond' : 'quote');
+      if (price.status === 'rejected') {
+        if (chunk[j].type === 'currency') return fail('currency');
+        return fail(chunk[j].type === 'bond' ? 'bond' : 'quote');
+      }
       total += chunk[j].quantity * price.value;
     }
   }

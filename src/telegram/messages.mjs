@@ -8,7 +8,7 @@ const windows = [30, 365];
 function percent(data, i) {
   const value = data.returns?.[i];
   if (value == null) return null;
-  return (data.estimated?.[i] ? '~' : '') + (value > 0 ? '+' : '') + value.toFixed(2) + '%';
+  return (value > 0 ? '+' : '') + value.toFixed(2) + '%';
 }
 
 export function counts(data) {
@@ -82,7 +82,7 @@ export async function confirmConnection(id, data, tell, action = { mode: 'add' }
       'За 30 дней — ' + result.values[0],
       'За 365 дней — ' + result.values[1],
       tagState(data),
-      'Обновление ежедневно после 22:00 МСК. ~ означает оценку по истории операций и котировкам.'
+      'Обновление ежедневно после 22:00 МСК.'
     );
   lines.push('', '/tokens — управление доступом', '/income — купоны и дивиденды', '/status — доходность');
   try {
@@ -123,8 +123,8 @@ export function statusText(data) {
     const label = days + ' дней — ';
     const profit = data.profits?.[i];
     if (Number.isFinite(profit)) {
-      const amount = (data.estimated?.[i] ? '~' : '') + rubles.format(profit);
-      return label + amount + (pct ? ' (' + pct.replace(/^~/, '') + ')' : ' (процент недоступен)');
+      const amount = rubles.format(profit);
+      return label + amount + (pct ? ' (' + pct + ')' : ' (процент недоступен)');
     }
     if (pct != null) return label + pct;
     const reason = missingReason[data.reasons?.[i]];
@@ -141,7 +141,6 @@ export function statusText(data) {
     'Пополнения и выводы исключены. Результат включает изменение цены открытых позиций.',
     tagState(data),
     'Обновление ежедневно после 22:00 МСК.',
-    ...(data.estimated?.some(Boolean) ? ['~ Оценка по операциям и ценам закрытия.'] : []),
     '',
     '/income — купоны и дивиденды',
     '/tokens — управление доступом',

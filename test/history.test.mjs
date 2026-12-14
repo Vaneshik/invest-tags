@@ -137,8 +137,8 @@ test('first connection uses both historical closes and later prefers actual snap
     assert.equal(count, 2);
     assert.deepEqual(first.estimated, [true, true]);
     assert.equal(tag(first.returns), 'М+13.3% Г-15.0%');
-    assert.match(statusText(first), /~\+40,00\s₽ \(\+13\.33%\)/);
-    assert.deepEqual(receipt(first).values, ['~+13.33%', '~-15.00%']);
+    assert.match(statusText(first), /\+40,00\s₽ \(\+13\.33%\)/);
+    assert.deepEqual(receipt(first).values, ['+13.33%', '-15.00%']);
     const next = await measure(call, { ids: ['a'], history: [{ time: end - 30 * DAY, value: 340 }] });
     assert.equal(count, 3);
     assert.deepEqual(next.estimated, [false, true]);
@@ -223,4 +223,59 @@ test('a trade under another mode can account for the entire current position', a
     ),
     170
   );
+});
+test('fractional foreign cash uses the last available RUB close, not future prices', async () => {
+  const fx = { ...asset('currency', 2, 100), ticker: 'FX', quantity: { units: '2', nano: 500000000 } };
+  const rows = [{ positions: [cash(50), fx], totalAmountPortfolio: money(300) }];
+  const price = async (method, body) => {
+    assert.equal(method, 'GetCandles');
+    assert.equal(body.instrumentId, 'currency');
+    return { candles: [candle('2026-11-13', 140), candle('2026-11-11', 90), candle('2026-11-10', 80)] };
+  };
+  assert.equal(await reconstruct(price, rows, [], at), 275);
+  const trade = {
+    time: at + 1,
+    type: 'currency',
+    uid: 'currency',
+    kind: 'BUY',
+    quantity: 1,
+    payment: money(-100),
+  };
+  assert.equal(await reconstruct(price, rows, [trade], at), 285);
+  const sparse = async () => ({
+    candles: [candle('2026-10-25', 70), candle('2026-10-28', 90), candle('2026-09-10', 10)],
+  });
+  assert.equal(await reconstruct(sparse, rows, [], at), 250);
+  assert.equal(await reconstruct(async () => ({ candles: [] }), rows, [], at), null);
+});
+test('closed and cross-period futures reverse only variation margin and fees, never contract notional', async () => {
+  const rows = [{ positions: [cash(115)], totalAmountPortfolio: money(115) }];
+  const op = (kind, amount) => ({
+    time: at + 1,
+    kind,
+    payment: money(amount),
+    type: 'futures',
+    quantity: 1,
+    uid: 'future',
+  });
+  const ledger = [
+    op('BUY', -1000),
+    op('SELL', 1200),
+    op('ACCRUING_VARMARGIN', 20),
+    op('WRITING_OFF_VARMARGIN', -3),
+    op('BROKER_FEE', -2),
+  ];
+  const noQuotes = async () => assert.fail();
+  assert.equal(await reconstruct(noQuotes, rows, ledger, at), 100);
+  assert.equal(await reconstruct(noQuotes, rows, ledger.slice(1), at), 100);
+});
+test('existing currency gaps are retried once after upgrade', () => {
+  const p = {
+    estimated: [false, false],
+    profits: [null, null],
+    reasons: ['currency', 'currency'],
+    history: [{ time: at }],
+  };
+  assert.equal(needsUpdate(p, at), true);
+  assert.equal(needsUpdate({ ...p, fxChecked: true }, at), false);
 });

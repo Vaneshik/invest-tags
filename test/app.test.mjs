@@ -140,7 +140,7 @@ test('overlapping credentials use one route and one balance per account in both 
   assert.equal(receipt.tokenCount, 3);
   assert.equal(receipt.count, 2);
   assert.equal(receipt.overlap, 2);
-  assert.deepEqual(receipt.values, ['~+3.64%', '~+3.64%']);
+  assert.deepEqual(receipt.values, ['+3.64%', '+3.64%']);
   assert.deepEqual(f.tags, ['М+3.6% Г+3.6%']);
   assert.deepEqual(
     f.reads.filter(r => r.method === 'GetPortfolio').map(r => r.account),
