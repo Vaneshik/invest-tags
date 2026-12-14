@@ -17,7 +17,14 @@ export const left = m => ['left', 'kicked'].includes(m.status) || (m.status === 
 const eligible = m => ['member', 'administrator', 'creator'].includes(m.status);
 function reportable(data) {
   const last = data?.history?.at(-1);
-  return last && !data.paused && !data.recalculate && !data.removing && Date.now() - last.time < 26 * 3600000;
+  return (
+    last &&
+    Array.isArray(data.twr) &&
+    !data.paused &&
+    !data.recalculate &&
+    !data.removing &&
+    Date.now() - last.time < 26 * 3600000
+  );
 }
 
 export function createApp({ db, links, origin, chatId, tg, makeClient, username }) {
@@ -57,7 +64,7 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username 
     const canTag = m.status === 'member';
     const roleChanged = !!data.noTag !== !canTag;
     data.noTag = !canTag;
-    const desired = canTag && reportable(data) ? tag(data.returns) : '';
+    const desired = canTag && reportable(data) ? tag(data.twr) : '';
     const unchanged = desired === data.published && (!desired || m.tag === desired);
     if (unchanged && !data.tagPending && !roleChanged) return;
     // Do not clear an unrelated tag when an estimate becomes unavailable.
@@ -279,7 +286,7 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username 
     return lock(id, async () => {
       if (!eligible(await member(id))) return;
       const data = db.get(id);
-      const values = reportable(data) ? data.returns : [];
+      const values = reportable(data) ? data.twr : [];
       const text = values.some(Number.isFinite)
         ? [30, 365]
             .map((days, i) => {

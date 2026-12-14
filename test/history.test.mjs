@@ -130,17 +130,18 @@ test('first connection uses both historical closes and later prefers actual snap
       if (method === 'GetPortfolio') return book[0];
       if (method === 'GetOperationsByCursor') return { items: [], hasNext: false };
       count++;
-      const date = b.to.slice(0, 10);
-      return { candles: [candle(date, date === '2026-11-12' ? 100 : 150)] };
+      return {
+        candles: ['2026-11-12', '2025-12-12'].map(date => candle(date, date === '2026-11-12' ? 100 : 150)),
+      };
     }
     const first = await measure(call, {});
     assert.equal(count, 2);
     assert.deepEqual(first.estimated, [true, true]);
     assert.equal(tag(first.returns), 'М+13.3% Г-15.0%');
-    assert.match(statusText(first), /\+40,00\s₽ \(\+13\.33%\)/);
+    assert.match(statusText(first), /Прибыль — \+40,00\s₽\nTWR — \+13\.33%\nModified Dietz — \+13\.33%/);
     assert.deepEqual(receipt(first).values, ['+13.33%', '-15.00%']);
     const next = await measure(call, { ids: ['a'], history: [{ time: end - 30 * DAY, value: 340 }] });
-    assert.equal(count, 3);
+    assert.equal(count, 4);
     assert.deepEqual(next.estimated, [false, true]);
     assert.deepEqual(next.returns, [0, -15]);
     assert.equal(next.history.length, 2);
@@ -182,9 +183,9 @@ test('net different trading modes by position, query historical prices by instru
     assert.ok(['share', 'other'].includes(body.instrumentId));
     return {
       candles:
-        body.instrumentId === 'share' && Date.parse(body.from) < Date.now() - 300 * DAY
+        body.instrumentId === 'share' && Date.parse(body.to) < Date.now() - 300 * DAY
           ? []
-          : [candle(body.from, 80)],
+          : [30, 365].map(n => candle(new Date(Date.now() - (n + 1) * DAY).toISOString(), 80)),
     };
   };
   const data = await measure(call, {}, ['a']);
@@ -278,4 +279,23 @@ test('existing currency gaps are retried once after upgrade', () => {
   };
   assert.equal(needsUpdate(p, at), true);
   assert.equal(needsUpdate({ ...p, fxChecked: true }, at), false);
+});
+test('only an unchanged zero mark can survive empty history, never a service error', async () => {
+  const rows = [{ positions: [cash(150), asset('share', 2, 0)], totalAmountPortfolio: money(150) }];
+  const empty = async () => ({ candles: [] });
+  assert.equal(await reconstruct(empty, rows, [], at), 150);
+  assert.equal(
+    await reconstruct(
+      async () => {
+        throw new Error('unavailable');
+      },
+      rows,
+      [],
+      at
+    ),
+    null
+  );
+  assert.equal(await reconstruct(async () => ({ candles: [candle('2026-11-11', 20)] }), rows, [], at), 190);
+  const trade = { time: at + 1, kind: 'SELL', uid: 'share', type: 'share', payment: money(1), quantity: 1 };
+  assert.equal(await reconstruct(empty, rows, [trade], at), null);
 });

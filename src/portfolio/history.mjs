@@ -58,7 +58,7 @@ function holdings(portfolios, ledger, at) {
   const assets = new Map();
   // A position can trade under several instrument IDs (different trading modes).
   // Net units by position, but use an actual instrument ID to request quotes.
-  function add(uid, type, quantity, positionUid) {
+  function add(uid, type, quantity, positionUid, zeroMark = false) {
     const currency = type === 'currency';
     if (
       !uid ||
@@ -70,6 +70,7 @@ function holdings(portfolios, ledger, at) {
     const entry = assets.get(key) ?? { uid, type, quantity: 0, alternatives: new Set() };
     if (uid !== entry.uid) entry.alternatives.add(uid);
     if (entry.type !== type) throw new Error('Instrument changed');
+    entry.zeroMark = (entry.zeroMark ?? true) && zeroMark;
     entry.quantity += quantity;
     assets.set(key, entry);
   }
@@ -82,7 +83,13 @@ function holdings(portfolios, ledger, at) {
         if (price !== 1) throw new Error('FX');
         cash += qty;
       } else {
-        add(pos.instrumentUid, pos.instrumentType, qty, pos.positionUid);
+        add(
+          pos.instrumentUid,
+          pos.instrumentType,
+          qty,
+          pos.positionUid,
+          price === 0 && !pos.currentNkd?.nano && Number(pos.currentNkd?.units ?? 0) === 0
+        );
       }
       check += qty * (price + (pos.currentNkd ? rub(pos.currentNkd) : 0));
     }
@@ -109,6 +116,8 @@ function holdings(portfolios, ledger, at) {
   return { cash, positions };
 }
 
+class EmptyHistory extends Error {}
+
 async function closingPrice(call, { uid, type }, at) {
   const date = new Date(at + 3 * 3600000).toISOString().slice(0, 10);
   const midnight = Date.parse(date + 'T00:00:00Z');
@@ -121,6 +130,7 @@ async function closingPrice(call, { uid, type }, at) {
     to: new Date(midnight + DAY - 1).toISOString(),
   };
   const { candles } = await call('GetCandles', { ...range, interval: 'CANDLE_INTERVAL_DAY' });
+  if (Array.isArray(candles) && !candles.length) throw new EmptyHistory();
   const completed = candles
     .filter(c => c.isComplete && Date.parse(c.time) <= cutoff && Date.parse(c.time) >= earliest)
     .sort((a, b) => Date.parse(b.time) - Date.parse(a.time));
@@ -149,13 +159,17 @@ async function closingPrice(call, { uid, type }, at) {
 }
 
 async function positionPrice(call, position, at) {
+  let keepZero = position.zeroMark && ['share', 'etf'].includes(position.type);
   for (const uid of [position.uid, ...position.alternatives]) {
     try {
       return await closingPrice(call, { uid, type: position.type }, at);
     } catch (error) {
       if (error instanceof AccessError) throw error;
+      if (!(error instanceof EmptyHistory)) keepZero = false;
     }
   }
+  // Keep the broker's zero mark only for unchanged units and empty price history.
+  if (keepZero) return 0;
   throw new Error('No historical price');
 }
 

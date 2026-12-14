@@ -574,3 +574,28 @@ test('profit hint is registered only for the configured chat', async () => {
     ['profit']
   );
 });
+test('only TWR reaches a public message and tag, while private status keeps all metrics', async t => {
+  const f = fixture(t);
+  await f.submit([A]);
+  const profile = f.db.get(f.id);
+  const time = Date.now();
+  profile.history.at(-1).time = time;
+  profile.twr = [5.54, 6.68];
+  profile.returns = [1.11, -7.63];
+  profile.dailySum = [2.22, 10.16];
+  profile.profits = [12, 123];
+  f.db.put(f.id, profile);
+  await f.app.update(f.id);
+  assert.equal(f.tags.at(-1), 'М+5.5% Г+6.7%');
+  await f.app.groupMessage({
+    chat: { id: -123, type: 'supergroup' },
+    text: '/profit',
+    message_id: 4,
+    from: { id: f.id },
+  });
+  assert.equal(f.last().text, '30 дней — +5.54%\n365 дней — +6.68%');
+  await f.command('/status');
+  const { text } = f.last();
+  for (const x of ['+5.54%', '+6.68%', '+1.11%', '-7.63%', '+2.22%', '+10.16%', '+12,00', '+123,00'])
+    assert.ok(text.includes(x));
+});

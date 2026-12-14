@@ -1,3 +1,4 @@
+import { dailyReturns, priceHistory } from './daily.mjs';
 import { reconstruct } from './history.mjs';
 import { AccessError } from '../transport.mjs';
 
@@ -9,6 +10,7 @@ export function needsUpdate(data, now) {
   // Compute the most recent scheduled cutoff, including missed runs.
   const due = day(now - 22 * 3600000) * DAY + 19 * 3600000;
   if (data.paused) return (data.checked ?? 0) < due;
+  if (data.returns && (!Array.isArray(data.twr) || !Array.isArray(data.dailySum))) return true;
   if (data.reasons?.includes('currency') && !data.fxChecked) return true;
   if (!data.estimated || !data.profits || (!data.reasons && data.returns?.includes(null))) return true; // one-time upgrade of pre-backfill records
   return (data.history.at(-1)?.time ?? 0) < due;
@@ -202,19 +204,41 @@ export async function measure(call, old, verifiedIds) {
   const ops = await flows(call, ids, targets[1], end.time);
   const estimated = [false, false];
   const reasons = targets.map(t => ops.find(o => o.time > t && o.amount === null)?.reason ?? null);
-  const missing = targets.filter((t, i) => !starts[i] && !reasons[i]);
+  const today = day(end.time);
+  const byDay = new Map(history.map(s => [day(s.time), s]));
+  const series = windows.map((n, i) =>
+    Array.from({ length: n + 1 }, (_, k) => (k === n ? end : byDay.get(today - n + k)))
+  );
+  const missing = targets.filter((_, i) => !reasons[i] && series[i].some(s => !s));
   if (missing.length && portfolios.every(p => Array.isArray(p.positions))) {
     try {
       const ledger = [];
       for await (const op of operations(call, ids, Math.min(...missing), current.time)) ledger.push(op);
-      for (const t of missing) {
-        const i = targets.indexOf(t);
-        const value = await reconstruct(call, portfolios, ledger, t, code => {
-          reasons[i] = code;
-        });
-        if (value != null) {
-          starts[i] = { time: t, value };
-          estimated[i] = true;
+      const prices = priceHistory(call, today * DAY);
+      const reconstructed = new Map();
+      for (const [i, n] of windows.entries()) {
+        if (reasons[i]) continue;
+        for (let k = 0; k < n; k++) {
+          if (series[i][k]) continue;
+          const time = k === 0 ? targets[i] : (today - n + k + 1) * DAY - 3 * 3600000 - 1;
+          if (!reconstructed.has(time)) {
+            let reason;
+            const value = await reconstruct(prices, portfolios, ledger, time, code => {
+              reason = code;
+            });
+            reconstructed.set(time, { value, reason });
+          }
+          const { value, reason } = reconstructed.get(time);
+          if (value != null) {
+            series[i][k] = { time, value };
+            if (k === 0) {
+              starts[i] = series[i][k];
+              estimated[i] = true;
+            }
+          } else if (k === 0) {
+            reasons[i] = reason;
+            break;
+          }
         }
       }
     } catch (e) {
@@ -222,6 +246,7 @@ export async function measure(call, old, verifiedIds) {
       console.warn('История операций недоступна.');
     }
   }
+  const daily = series.map(points => dailyReturns(points, ops));
   const results = starts.map(s => performanceFor(s, end, ops));
   const returns = results.map(r => r?.percent ?? null);
   const profits = results.map(r => r?.profit ?? null);
@@ -230,6 +255,9 @@ export async function measure(call, old, verifiedIds) {
     history: [...history, end],
     returns,
     profits,
+    twr: daily.map(d => d.twr),
+    dailySum: daily.map(d => d.sum),
+    dailyFrom: daily.map(d => d.firstValue ?? null),
     fxChecked: true,
     reasons: returns.map((pct, i) =>
       pct != null ? null : (reasons[i] ?? (starts[i] ? 'capital' : 'history'))

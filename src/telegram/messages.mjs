@@ -5,9 +5,8 @@ const date = t => new Date(t).toLocaleDateString('ru-RU', moscow);
 const stamp = t => new Date(t).toLocaleString('ru-RU', moscow) + ' МСК';
 const windows = [30, 365];
 
-function percent(data, i) {
-  const value = data.returns?.[i];
-  if (value == null) return null;
+function percent(value) {
+  if (!Number.isFinite(value)) return null;
   return (value > 0 ? '+' : '') + value.toFixed(2) + '%';
 }
 
@@ -28,7 +27,7 @@ export function receipt(data) {
     tag: data.published || '',
     tagPending: !!data.tagPending,
     noTag: !!data.noTag,
-    values: windows.map((_, i) => percent(data, i) ?? 'недоступно'),
+    values: windows.map((_, i) => percent(data.twr?.[i]) ?? 'недоступно'),
   };
 }
 
@@ -79,8 +78,8 @@ export async function confirmConnection(id, data, tell, action = { mode: 'add' }
     lines.push(
       'Снимок — ' + result.stamp,
       '',
-      'За 30 дней — ' + result.values[0],
-      'За 365 дней — ' + result.values[1],
+      'TWR за 30 дней — ' + result.values[0],
+      'TWR за 365 дней — ' + result.values[1],
       tagState(data),
       'Обновление ежедневно после 22:00 МСК.'
     );
@@ -118,15 +117,23 @@ export function statusText(data) {
     return [...intro, 'Идёт пересчёт. Повторите /status позже.'].join('\n');
   const last = data.history.at(-1);
   const values = windows.map((days, i) => {
-    const pct = percent(data, i);
     const start = data.history[0].time;
     const label = days + ' дней — ';
     const profit = data.profits?.[i];
-    if (Number.isFinite(profit)) {
-      const amount = rubles.format(profit);
-      return label + amount + (pct ? ' (' + pct + ')' : ' (процент недоступен)');
+    const metrics = [
+      ['TWR', data.twr?.[i]],
+      ['Modified Dietz', data.returns?.[i]],
+      ['Сумма дневных (Т‑Банк)', data.dailySum?.[i]],
+    ];
+    if (Number.isFinite(profit) || metrics.some(([, v]) => Number.isFinite(v))) {
+      const lines = [days + ' дней', 'Прибыль — ' + (Number.isFinite(profit) ? rubles.format(profit) : '—')];
+      for (const [name, value] of metrics) lines.push(name + ' — ' + (percent(value) ?? 'нет данных'));
+      if (data.dailyFrom?.[i])
+        lines.push('TWR и сумма дневных с первого ненулевого остатка — ' + date(data.dailyFrom[i]) + '.');
+      if (metrics.some(([, v]) => v == null))
+        lines.push(missingReason[data.reasons?.[i]] ?? 'Не хватает дневных данных для полного расчёта.');
+      return lines.join('\n');
     }
-    if (pct != null) return label + pct;
     const reason = missingReason[data.reasons?.[i]];
     if (reason) return label + reason;
     if (day(last.time) - day(start) < days)
@@ -137,7 +144,8 @@ export function statusText(data) {
     ...intro,
     'Последний снимок — ' + stamp(last.time),
     '',
-    ...values,
+    values.join('\n\n'),
+    '',
     'Пополнения и выводы исключены. Результат включает изменение цены открытых позиций.',
     tagState(data),
     'Обновление ежедневно после 22:00 МСК.',
