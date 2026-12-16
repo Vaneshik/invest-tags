@@ -65,3 +65,14 @@ test('unfunded period starts at the first positive balance only before investing
   near(data.sum, 20);
   assert.equal(dailyReturns(points(100, 0, 10), []).twr, null);
 });
+test('sub-kopeck residuals before funding cannot inflate TWR', () => {
+  const d = dailyReturns(points(1e-8, 1e-8, 2, 102, 112.2), [{ time: 3, amount: 100 }]);
+  near(d.twr, 10);
+  near(d.sum, 10);
+  assert.equal(d.firstValue, 2);
+  near(dailyReturns(points(0.01, 0.02), []).twr, 100);
+});
+test('leverage amplifies gains and losses on net equity without a cap', () => {
+  near(dailyReturns(points(100, 78), []).twr, -22);
+  near(dailyReturns(points(100, 320), []).twr, 220);
+});

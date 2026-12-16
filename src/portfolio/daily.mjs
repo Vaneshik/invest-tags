@@ -1,3 +1,7 @@
+// Reversing a year of payments can leave sub-kopeck residuals in an
+// empty account. Never compound a return on less than one kopeck.
+const money = value => (Math.abs(value) < 0.01 ? 0 : value);
+
 // Cash flows are applied at the start (deposits) or end (withdrawals)
 // of the day. A gap without flows can be linked for TWR, but not summed.
 export function dailyReturns(points, flows) {
@@ -23,8 +27,8 @@ export function dailyReturns(points, flows) {
       if (amount > 0) deposits += amount;
       else withdrawals -= amount;
     }
-    const base = previous.value + deposits;
-    const final = point.value + withdrawals;
+    const base = money(previous.value + deposits);
+    const final = money(point.value + withdrawals);
     if (!Number.isFinite(base) || !Number.isFinite(final) || base < 0 || final < 0) return unavailable;
     if (base > 0) {
       const factor = final / base;

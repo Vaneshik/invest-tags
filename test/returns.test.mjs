@@ -161,23 +161,17 @@ test('count ordinary payouts once via portfolio value, adjust card distributions
   assert.equal(dietz({ time: 0, value: 100 }, { time: 10, value: 109 }, movements), 18);
 });
 
-test('paused accounts retry at the daily close, not at midnight', () => {
-  const close = Date.parse('2026-03-10T22:00:00+03:00');
-  const profile = { paused: true, checked: close };
-  assert.equal(needsUpdate(profile, close + 2 * 3600000), false);
-  assert.equal(needsUpdate(profile, close + DAY - 1), false);
-  assert.equal(needsUpdate(profile, close + DAY), true);
-  assert.equal(needsUpdate({ paused: true }, close), true);
-});
-test('connection during the day still gets a daily close, with catch-up after downtime', () => {
-  const at = t => Date.parse('2026-03-10T' + t + ':00+03:00');
-  const data = time => ({ profits: [0, 0], estimated: [false, false], history: [{ time }] });
-  assert.equal(needsUpdate(data(at('10:00')), at('21:59')), false);
-  assert.equal(needsUpdate(data(at('10:00')), at('22:00')), true);
-  assert.equal(needsUpdate(data(at('22:00')), at('23:30')), false);
-  assert.equal(needsUpdate(data(at('22:10')), at('21:52') + DAY), false);
-  assert.equal(needsUpdate(data(at('22:10')), at('22:05') + DAY), true);
-  assert.equal(needsUpdate(data(at('10:00')), at('00:01') + DAY), true);
+test('active and paused portfolios refresh after 15 minutes across midnight', () => {
+  const t = Date.parse('2026-03-10T23:55:00+03:00');
+  for (const profile of [
+    { paused: true, checked: t },
+    { profits: [0, 0], estimated: [false, false], history: [{ time: t }] },
+  ]) {
+    assert.equal(needsUpdate(profile, t + 15 * 60_000 - 1), false);
+    assert.equal(needsUpdate(profile, t + 15 * 60_000), true);
+    assert.equal(needsUpdate(profile, t + DAY), true);
+  }
+  assert.equal(needsUpdate({ paused: true }, t), true);
 });
 test('cash deposits and withdrawals do not become ruble profit', async () => {
   const now = Date.now();

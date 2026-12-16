@@ -1,6 +1,7 @@
 import { readFileSync, chmodSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
+import { needsUpdate } from './portfolio/returns.mjs';
 import { createApp, left } from './telegram/app.mjs';
 import { registerMenu } from './telegram/menu.mjs';
 import { vault, readKey } from './storage/vault.mjs';
@@ -36,13 +37,15 @@ async function schedule(app) {
     for (const id of db.ids()) {
       if (stopping.signal.aborted) return;
       try {
+        const p = db.get(id);
+        if (!p || (!p.removing && !p.tagPending && !needsUpdate(p, Date.now()))) continue;
         await app.update(id);
       } catch {
         console.warn('Не удалось обновить тег. Проверьте права бота и связь.');
       }
       await pause(500);
     }
-    await pause(15 * 60000);
+    await pause(60_000);
   }
 }
 

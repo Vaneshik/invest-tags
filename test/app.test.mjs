@@ -389,7 +389,7 @@ test('a reduced account list on a still valid token pauses publication until cov
   assert.deepEqual(f.db.get(f.id).connections[0].unavailable, []);
 });
 
-test('a paused portfolio checks for restored access at 22:00 Moscow time, not midnight', async t => {
+test('a paused portfolio checks for restored access after fifteen minutes', async t => {
   let now = Date.parse('2026-12-11T22:00:00+03:00');
   t.mock.method(Date, 'now', () => now);
   const f = fixture(t);
@@ -400,11 +400,11 @@ test('a paused portfolio checks for restored access at 22:00 Moscow time, not mi
   assert.equal(f.db.get(f.id).paused, true);
   assert.equal(f.member.tag, '');
   const pausedAt = now;
-  now += 2 * 3600000;
+  now += 60_000;
   await f.app.update(f.id);
   assert.equal(f.db.get(f.id).checked, pausedAt);
   f.scope.set(AB, ['a', 'b']);
-  now = pausedAt + DAY - 1;
+  now = pausedAt + 15 * 60_000 - 1;
   await f.app.update(f.id);
   assert.equal(f.db.get(f.id).checked, pausedAt);
   now++;
@@ -558,6 +558,7 @@ test('admins and owners can connect and share only their own percentages in the 
   const data = f.db.get(f.id);
   data.history.at(-1).time -= 2 * DAY;
   f.db.put(f.id, data);
+  f.offline.add(A);
   await f.app.groupMessage({ ...msg, text: '/profit' });
   assert.doesNotMatch(f.last().text, /%|₽/);
   f.member.status = 'left';
@@ -587,15 +588,33 @@ test('only TWR reaches a public message and tag, while private status keeps all 
   f.db.put(f.id, profile);
   await f.app.update(f.id);
   assert.equal(f.tags.at(-1), 'М+5.5% Г+6.7%');
+  await f.command('/status');
+  for (const x of ['+5.54%', '+6.68%', '+1.11%', '-7.63%', '+2.22%', '+10.16%', '+12,00', '+123,00'])
+    assert.ok(f.last().text.includes(x));
+  const reads = f.reads.length;
   await f.app.groupMessage({
     chat: { id: -123, type: 'supergroup' },
     text: '/profit',
     message_id: 4,
     from: { id: f.id },
   });
-  assert.equal(f.last().text, '30 дней — +5.54%\n365 дней — +6.68%');
+  assert.equal(f.last().text, '30 дней — +10.00%\n365 дней — +10.00%');
+  assert.ok(f.reads.length > reads);
+  assert.equal(f.member.tag, 'М+10.0% Г+10.0%');
+});
+test('private profit bypasses the timer and preserves the last snapshot on bank failure', async t => {
+  const f = fixture(t);
+  await f.submit([A]);
+  const count = f.reads.length;
   await f.command('/status');
-  const { text } = f.last();
-  for (const x of ['+5.54%', '+6.68%', '+1.11%', '-7.63%', '+2.22%', '+10.16%', '+12,00', '+123,00'])
-    assert.ok(text.includes(x));
+  assert.equal(f.reads.length, count);
+  await f.command('/profit');
+  assert.ok(f.reads.length > count);
+  assert.match(f.last().text, /Modified Dietz/);
+  const old = f.db.get(f.id);
+  assert.equal(old.history.length, 1);
+  f.offline.add(A);
+  await f.command('/profit');
+  assert.match(f.last().text, /Не удалось обновить/);
+  assert.deepEqual(f.db.get(f.id), old);
 });

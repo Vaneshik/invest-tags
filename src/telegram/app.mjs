@@ -196,6 +196,36 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username 
     return data;
   }
 
+  // Caller already holds the per-user lock. A manual request always goes to the broker.
+  async function recalculate(id, data) {
+    return saveCheck(id, data, await refresh(id, data));
+  }
+
+  async function forceProfit(id, data) {
+    const m = await member(id);
+    if (!eligible(m)) {
+      if (left(m)) forget(id);
+      return { denied: true };
+    }
+    if (!data || data.removing) return {};
+    try {
+      data = await recalculate(id, data);
+    } catch {
+      return { failed: true };
+    }
+    const current = await member(id);
+    if (!eligible(current)) {
+      if (left(current)) forget(id);
+      return { denied: true };
+    }
+    try {
+      await publish(id, data, current);
+    } catch {
+      console.warn('Обновление тега отложено.');
+    }
+    return { data };
+  }
+
   function update(id) {
     return lock(id, async () => {
       let data = db.get(id);
@@ -208,7 +238,7 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username 
       }
       if (needsUpdate(data, Date.now())) {
         try {
-          data = await saveCheck(id, data, await refresh(id, data));
+          data = await recalculate(id, data);
         } catch {
           console.warn('Сбой расчёта. Повтор при следующей проверке.');
         }
@@ -268,12 +298,16 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username 
     }
     if (!data || data.removing) return display(id, home());
     if (command === 'income') return report(id, data);
-    if (command === 'status' || command === 'profit')
-      return tell(id, statusText(data), [
+    if (command === 'status' || command === 'profit') {
+      const result = command === 'profit' ? await forceProfit(id, data) : { data };
+      if (result.denied) return tell(id, 'Для обновления нужно быть участником группы.');
+      if (result.failed) return tell(id, 'Не удалось обновить расчёт. Последние данные доступны в /status.');
+      return tell(id, statusText(result.data), [
         [button('Выплаты', 'income'), button('Как считаем', 'method')],
         manage,
         homeRow,
       ]);
+    }
     return display(id, home(data));
   }
 
@@ -284,20 +318,22 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username 
     if (command !== '/profit' && !(username && command === '/profit@' + username.toLowerCase())) return;
     const id = msg.from.id;
     return lock(id, async () => {
-      if (!eligible(await member(id))) return;
-      const data = db.get(id);
+      const { data, denied, failed } = await forceProfit(id, db.get(id));
+      if (denied) return;
       const values = reportable(data) ? data.twr : [];
-      const text = values.some(Number.isFinite)
-        ? [30, 365]
-            .map((days, i) => {
-              const v = values[i];
-              const pct = Number.isFinite(v) ? (v > 0 ? '+' : '') + v.toFixed(2) + '%' : '—';
-              return days + ' дней — ' + pct;
-            })
-            .join('\n')
-        : reportable(data)
-          ? 'Пока не удалось рассчитать проценты. Причина — в /status в личке бота.'
-          : 'Нет свежего расчёта. Проверьте /status в личке бота.';
+      const text = failed
+        ? 'Не удалось обновить расчёт. Повторите /profit позже.'
+        : values.some(Number.isFinite)
+          ? [30, 365]
+              .map((days, i) => {
+                const v = values[i];
+                const pct = Number.isFinite(v) ? (v > 0 ? '+' : '') + v.toFixed(2) + '%' : '—';
+                return days + ' дней — ' + pct;
+              })
+              .join('\n')
+          : reportable(data)
+            ? 'Пока не удалось рассчитать проценты. Причина — в /status в личке бота.'
+            : 'Нет свежего расчёта. Проверьте /status в личке бота.';
       return tg('sendMessage', {
         chat_id: chatId,
         text,

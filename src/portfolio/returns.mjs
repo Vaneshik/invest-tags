@@ -4,16 +4,14 @@ import { AccessError } from '../transport.mjs';
 
 export const DAY = 86400000;
 export const day = t => Math.floor((t + 3 * 3600000) / DAY);
+export const REFRESH_MS = 15 * 60_000;
 export function needsUpdate(data, now) {
   if (data.recalculate) return true;
-  // A new connection at noon should still get the 22:00 Moscow close.
-  // Compute the most recent scheduled cutoff, including missed runs.
-  const due = day(now - 22 * 3600000) * DAY + 19 * 3600000;
-  if (data.paused) return (data.checked ?? 0) < due;
+  if (data.paused) return now - (data.checked ?? 0) >= REFRESH_MS;
   if (data.returns && (!Array.isArray(data.twr) || !Array.isArray(data.dailySum))) return true;
   if (data.reasons?.includes('currency') && !data.fxChecked) return true;
   if (!data.estimated || !data.profits || (!data.reasons && data.returns?.includes(null))) return true; // one-time upgrade of pre-backfill records
-  return (data.history.at(-1)?.time ?? 0) < due;
+  return now - (data.history.at(-1)?.time ?? 0) >= REFRESH_MS;
 }
 export async function accounts(call) {
   const { accounts } = await call('GetAccounts', { status: 'ACCOUNT_STATUS_OPEN' });

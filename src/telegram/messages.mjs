@@ -81,7 +81,7 @@ export async function confirmConnection(id, data, tell, action = { mode: 'add' }
       'TWR за 30 дней — ' + result.values[0],
       'TWR за 365 дней — ' + result.values[1],
       tagState(data),
-      'Обновление ежедневно после 22:00 МСК.'
+      'Обновление каждые 15 минут. Пересчитать сейчас — /profit.'
     );
   lines.push('', '/tokens — управление доступом', '/income — купоны и дивиденды', '/status — доходность');
   try {
@@ -148,7 +148,7 @@ export function statusText(data) {
     '',
     'Пополнения и выводы исключены. Результат включает изменение цены открытых позиций.',
     tagState(data),
-    'Обновление ежедневно после 22:00 МСК.',
+    'Обновление каждые 15 минут. Пересчитать сейчас — /profit.',
     '',
     '/income — купоны и дивиденды',
     '/tokens — управление доступом',

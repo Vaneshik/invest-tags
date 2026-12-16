@@ -149,7 +149,7 @@ test('first connection uses both historical closes and later prefers actual snap
     Date.now = saved;
   }
 });
-test('migrate an existing account immediately, then refresh once after 22:00 Moscow time', () => {
+test('migrate an existing account immediately, then refresh every 15 minutes', () => {
   const time = Date.parse('2026-12-12T20:02:25Z');
   const record = { history: [{ time }] };
   assert.equal(needsUpdate(record, time), true);
@@ -157,8 +157,8 @@ test('migrate an existing account immediately, then refresh once after 22:00 Mos
   assert.equal(needsUpdate(record, time), true);
   record.profits = [5, 10];
   assert.equal(needsUpdate(record, time + 1000), false);
-  assert.equal(needsUpdate(record, Date.parse('2026-12-13T18:59:59Z')), false);
-  const due = Date.parse('2026-12-13T19:00:00Z');
+  assert.equal(needsUpdate(record, time + 899999), false);
+  const due = time + 900000;
   assert.equal(needsUpdate(record, due), true);
   record.history.push({ time: due });
   assert.equal(needsUpdate(record, due + 60000), false);
@@ -298,4 +298,10 @@ test('only an unchanged zero mark can survive empty history, never a service err
   assert.equal(await reconstruct(async () => ({ candles: [candle('2026-11-11', 20)] }), rows, [], at), 190);
   const trade = { time: at + 1, kind: 'SELL', uid: 'share', type: 'share', payment: money(1), quantity: 1 };
   assert.equal(await reconstruct(empty, rows, [trade], at), null);
+});
+test('borrowed rubles reduce equity once and margin fees remain expenses', async () => {
+  const rows = [{ positions: [cash(-102), asset('share', 2, 90)], totalAmountPortfolio: money(78) }];
+  const op = { time: at + 1, kind: 'MARGIN_FEE', payment: money(-2) };
+  const call = async () => ({ candles: [candle('2026-11-12', 100)] });
+  assert.equal(await reconstruct(call, rows, [op], at), 100);
 });

@@ -4,6 +4,7 @@ import { miniURL } from '../web/mini.mjs';
 export const commands = [
   ['start', 'Главное меню'],
   ['connect', 'Подключить счета или добавить токены'],
+  ['profit', 'Обновить доходность и тег сейчас'],
   ['status', 'Прибыль, TWR, Modified Dietz и сумма дневных'],
   ['income', 'Купоны и дивиденды'],
   ['tokens', 'Заменить или убрать токен'],
@@ -17,7 +18,7 @@ export async function registerMenu(tg, origin, chatId) {
   if (chatId)
     await tg('setMyCommands', {
       scope: { type: 'chat', chat_id: chatId },
-      commands: [{ command: 'profit', description: 'Показать группе мой TWR за 30 и 365 дней' }],
+      commands: [{ command: 'profit', description: 'Обновить и показать мой TWR за 30 и 365 дней' }],
     });
   try {
     await tg('setChatMenuButton', {
@@ -66,7 +67,7 @@ export function home(data) {
       'Invest Tags',
       state,
       'Счетов — ' + n.count + ' · Активных токенов — ' + n.tokenCount,
-      'Обновление после 22:00 МСК. В группе видны только проценты.',
+      'Обновление каждые 15 минут или по /profit. В группе видны только проценты.',
     ].join('\n\n'),
     keyboard: [reports, manage, [button('Помощь', 'help')]],
   };
@@ -82,7 +83,7 @@ export const guides = {
       '3. В /tokens можно добавить, заменить или убрать отдельный токен.',
       '',
       'Форма действует 10 минут. Если время вышло, закройте и откройте её снова.',
-      'В группе /profit покажет ваш TWR, даже если вы администратор или владелец. Суммы в рублях видны только в личке по /status.',
+      'В группе /profit обновит и покажет ваш TWR, даже если вы администратор или владелец. Суммы в рублях видны только в личке по /status.',
     ].join('\n'),
     keyboard: [guide, [button('Как считаем', 'method'), button('Данные и доступ', 'privacy')], homeRow],
   },
