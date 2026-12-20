@@ -29,6 +29,7 @@ const services = new Map([
   ['GetOperationsByCursor', 'OperationsService'],
   ['GetCandles', 'MarketDataService'],
   ['GetAccruedInterests', 'InstrumentsService'],
+  ['GetInstrumentBy', 'InstrumentsService'],
 ]);
 const telegramMethods = new Set([
   'getMe',

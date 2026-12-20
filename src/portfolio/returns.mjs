@@ -40,7 +40,7 @@ export async function snapshot(call, ids, portfolios = []) {
     const balance = rub(portfolio.totalAmountPortfolio);
     balances.push(balance);
     value += balance;
-    portfolios.push(portfolio);
+    portfolios.push({ ...portfolio, accountId });
   }
   return { time: Date.now(), value, balances };
 }
@@ -91,6 +91,7 @@ async function* operations(call, ids, from, to, kinds) {
         if (op.id && processed.has(op.id)) continue;
         if (op.id) processed.add(op.id);
         yield {
+          accountId,
           time,
           kind,
           payment: op.payment,
@@ -214,16 +215,26 @@ export async function measure(call, old, verifiedIds) {
       for await (const op of operations(call, ids, Math.min(...missing), current.time)) ledger.push(op);
       const prices = priceHistory(call, today * DAY);
       const reconstructed = new Map();
-      for (const [i, n] of windows.entries()) {
+      // Resolve older listings first so both windows can use their quotes.
+      const aliases = new Map();
+      for (let i = windows.length - 1; i >= 0; i--) {
+        const n = windows[i];
         if (reasons[i]) continue;
         for (let k = 0; k < n; k++) {
           if (series[i][k]) continue;
           const time = k === 0 ? targets[i] : (today - n + k + 1) * DAY - 3 * 3600000 - 1;
           if (!reconstructed.has(time)) {
             let reason;
-            const value = await reconstruct(prices, portfolios, ledger, time, code => {
-              reason = code;
-            });
+            const value = await reconstruct(
+              prices,
+              portfolios,
+              ledger,
+              time,
+              code => {
+                reason = code;
+              },
+              aliases
+            );
             reconstructed.set(time, { value, reason });
           }
           const { value, reason } = reconstructed.get(time);

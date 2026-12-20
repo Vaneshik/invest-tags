@@ -56,6 +56,11 @@ export function priceHistory(call, midnight) {
   const day = 86400000;
   const cache = new Map();
   return (method, body) => {
+    if (method === 'GetInstrumentBy') {
+      const key = 'instrument:' + body.id;
+      if (!cache.has(key)) cache.set(key, call(method, body));
+      return cache.get(key);
+    }
     const early = Date.parse(body.to) <= midnight - 320 * day;
     const key = [method, body.instrumentId, early].join(':');
     if (!cache.has(key)) {

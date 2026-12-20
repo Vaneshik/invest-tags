@@ -58,7 +58,7 @@ function holdings(portfolios, ledger, at) {
   const assets = new Map();
   // A position can trade under several instrument IDs (different trading modes).
   // Net units by position, but use an actual instrument ID to request quotes.
-  function add(uid, type, quantity, positionUid, zeroMark = false) {
+  function add(accountId, uid, type, quantity, positionUid, zeroMark = false) {
     const currency = type === 'currency';
     if (
       !uid ||
@@ -66,8 +66,15 @@ function holdings(portfolios, ledger, at) {
       !(currency ? Number.isFinite(quantity) : Number.isSafeInteger(quantity))
     )
       throw new Error('Unsupported asset');
-    const key = positionUid ? 'position:' + positionUid : 'instrument:' + uid;
-    const entry = assets.get(key) ?? { uid, type, quantity: 0, alternatives: new Set() };
+    const key = JSON.stringify([accountId, positionUid || null, positionUid ? null : uid]);
+    const entry = assets.get(key) ?? {
+      accountId,
+      uid,
+      positionUid,
+      type,
+      quantity: 0,
+      alternatives: new Set(),
+    };
     if (uid !== entry.uid) entry.alternatives.add(uid);
     if (entry.type !== type) throw new Error('Instrument changed');
     entry.zeroMark = (entry.zeroMark ?? true) && zeroMark;
@@ -84,6 +91,7 @@ function holdings(portfolios, ledger, at) {
         cash += qty;
       } else {
         add(
+          p.accountId,
           pos.instrumentUid,
           pos.instrumentType,
           qty,
@@ -96,7 +104,7 @@ function holdings(portfolios, ledger, at) {
     const nav = rub(p.totalAmountPortfolio);
     if (Math.abs(nav - check) > Math.max(1, Math.abs(nav) * 0.001)) throw new Error('Unreconciled NAV');
   }
-  for (const { time, kind, payment, uid, positionUid, type, quantity } of ledger) {
+  for (const { accountId, time, kind, payment, uid, positionUid, type, quantity } of ledger) {
     if (time <= at) continue;
     if (kind === 'DIV_EXT') continue; // direct payment outside the portfolio
     if (trades.has(kind)) {
@@ -107,13 +115,63 @@ function holdings(portfolios, ledger, at) {
         // At the start boundary, use the last settled cash balance.
         continue;
       }
-      add(uid, type, units, positionUid);
+      add(accountId, uid, type, units, positionUid);
     } else if (!cashOnly.has(kind)) throw new Error('Unsupported movement');
     cash -= rub(payment);
   }
   const positions = [...assets.values()].filter(p => p.quantity !== 0);
-  if (positions.some(p => p.quantity < 0)) throw new Error('Short or inconsistent position');
   return { cash, positions };
+}
+
+// A trade and the current holding can refer to different listings of the
+// same share. Only look up identity when reversing trades creates a deficit.
+async function shareIdentity(call, position) {
+  const { instrument } = await call('GetInstrumentBy', {
+    idType: 'INSTRUMENT_ID_TYPE_UID',
+    id: position.uid,
+  });
+  if (
+    !instrument ||
+    instrument.uid !== position.uid ||
+    (position.positionUid && instrument.positionUid !== position.positionUid) ||
+    instrument.instrumentType !== 'share' ||
+    instrument.currency?.toLowerCase() !== 'rub' ||
+    !instrument.assetUid ||
+    !/^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(instrument.isin ?? '')
+  )
+    return null;
+  return instrument.assetUid + ':' + instrument.isin;
+}
+
+const listingKey = p => JSON.stringify([p.accountId, p.uid]);
+
+async function reconcileShares(call, positions, aliases) {
+  for (const deficit of positions) {
+    if (deficit.quantity >= 0) continue;
+    if (deficit.type !== 'share') return false;
+    const candidates = positions.filter(
+      p => p.accountId === deficit.accountId && p.type === 'share' && p.quantity >= -deficit.quantity
+    );
+    if (!candidates.length) return false;
+    const key = await shareIdentity(call, deficit);
+    if (!key) return false;
+    let match;
+    for (const candidate of candidates) {
+      if ((await shareIdentity(call, candidate)) !== key) continue;
+      if (match) return false;
+      match = candidate;
+    }
+    if (!match) return false;
+    match.quantity += deficit.quantity;
+    match.zeroMark = false;
+    // On later dates the purchase no longer needs reversing, but the
+    // holding may still have no candles under its current instrument ID.
+    const listing = listingKey(match);
+    if (!aliases.has(listing)) aliases.set(listing, new Set());
+    aliases.get(listing).add(deficit.uid);
+    deficit.quantity = 0;
+  }
+  return true;
 }
 
 class EmptyHistory extends Error {}
@@ -173,7 +231,7 @@ async function positionPrice(call, position, at) {
   throw new Error('No historical price');
 }
 
-export async function reconstruct(call, portfolios, ledger, at, report = () => {}) {
+export async function reconstruct(call, portfolios, ledger, at, report = () => {}, aliases = new Map()) {
   const fail = code => {
     report(code);
     return null;
@@ -184,12 +242,22 @@ export async function reconstruct(call, portfolios, ledger, at, report = () => {
   } catch (error) {
     if (error.message === 'Currency' || error.message === 'FX') return fail('currency');
     if (error.message === 'Unsupported movement') return fail('movement');
-    if (error.message === 'Short or inconsistent position') return fail('quantity');
     if (error.message === 'Unreconciled NAV') return fail('balance');
     return fail('positions');
   }
-  const { cash, positions } = state;
-  let total = cash;
+  try {
+    if (!(await reconcileShares(call, state.positions, aliases))) return fail('quantity');
+  } catch (error) {
+    if (error instanceof AccessError) throw error;
+    return fail('quantity');
+  }
+  const positions = state.positions.filter(p => p.quantity !== 0);
+  for (const p of positions) {
+    if (p.type === 'share') {
+      for (const uid of aliases.get(listingKey(p)) ?? []) p.alternatives.add(uid);
+    }
+  }
+  let total = state.cash;
   for (let i = 0; i < positions.length; i += 4) {
     const chunk = positions.slice(i, i + 4);
     // A missing quote must not hide a concurrent authorization failure.

@@ -202,6 +202,106 @@ test('net different trading modes by position, query historical prices by instru
   assert.equal(needsUpdate(invalid, invalid.history[0].time), true);
 });
 
+const listing = uid => ({
+  uid,
+  positionUid: uid + '-position',
+  instrumentType: 'share',
+  currency: 'rub',
+  assetUid: 'common',
+  isin: 'RU0000000001',
+});
+
+test('a change of listing keeps both periods and reuses confirmed quotes after the purchase', async t => {
+  t.mock.method(Date, 'now', () => at);
+  const portfolio = {
+    positions: [cash(100), { ...asset('share', 2, 110), positionUid: 'share-position' }],
+    totalAmountPortfolio: money(320),
+  };
+  const trade = {
+    type: 'OPERATION_TYPE_BUY',
+    instrumentType: 'share',
+    instrumentUid: 'old',
+    positionUid: 'old-position',
+    quantityDone: '2',
+    payment: money(-200),
+    date: new Date(at - 60 * DAY).toISOString(),
+  };
+  const lookups = [];
+  const call = async (method, body) => {
+    if (method === 'GetPortfolio') return portfolio;
+    if (method === 'GetOperationsByCursor')
+      return { items: body.operationTypes ? [] : [trade], hasNext: false };
+    if (method === 'GetInstrumentBy') {
+      lookups.push(body.id);
+      return { instrument: listing(body.id) };
+    }
+    assert.equal(method, 'GetCandles');
+    return {
+      candles:
+        body.instrumentId === 'old'
+          ? Array.from({ length: 61 }, (_, i) =>
+              candle(new Date(at - (i + 1) * DAY).toISOString().slice(0, 10), 100)
+            )
+          : [],
+    };
+  };
+  const result = await measure(call, {}, ['a']);
+  assert.deepEqual(lookups.sort(), ['old', 'share']);
+  assert.deepEqual(result.profits, [20, 20]);
+  for (const pair of [result.twr, result.dailySum, result.returns]) {
+    for (const value of pair) assert.ok(Math.abs(value - (100 * 20) / 300) < 1e-8);
+  }
+});
+
+test('a different listing needs one verified match on the same account', async () => {
+  const pos = { ...asset('share', 3, 100), positionUid: 'share-position' };
+  const portfolio = { accountId: 'a', positions: [pos], totalAmountPortfolio: money(300) };
+  const buy = {
+    accountId: 'a',
+    time: at + 1,
+    kind: 'BUY',
+    type: 'share',
+    quantity: 2,
+    uid: 'old',
+    positionUid: 'old-position',
+    payment: money(-180),
+  };
+  const quote = changes => async (method, body) => {
+    if (method === 'GetCandles') return { candles: [candle('2026-11-11', 90)] };
+    return { instrument: { ...listing(body.id), ...(body.id === 'old' ? changes : {}) } };
+  };
+  assert.equal(await reconstruct(quote({}), [portfolio], [buy], at), 270);
+  for (const changes of [
+    { isin: 'RU0000000002' },
+    { isin: '' },
+    { assetUid: 'other' },
+    { currency: 'usd' },
+    { positionUid: 'different' },
+    { instrumentType: 'bond' },
+  ]) {
+    assert.equal(await reconstruct(quote(changes), [portfolio], [buy], at), null);
+  }
+  const other = { ...pos, instrumentUid: 'other', positionUid: 'other-position' };
+  const ambiguous = { ...portfolio, positions: [pos, other], totalAmountPortfolio: money(600) };
+  assert.equal(await reconstruct(quote({}), [ambiguous], [buy], at), null);
+  assert.equal(await reconstruct(quote({}), [portfolio], [{ ...buy, accountId: 'b' }], at), null);
+  assert.equal(
+    await reconstruct(quote({}), [portfolio], [{ ...buy, accountId: 'b', positionUid: pos.positionUid }], at),
+    null
+  );
+  await assert.rejects(
+    reconstruct(
+      async () => {
+        throw new AccessError();
+      },
+      [portfolio],
+      [buy],
+      at
+    ),
+    AccessError
+  );
+});
+
 test('a trade under another mode can account for the entire current position', async () => {
   const pos = { ...asset('share', 2, 100), positionUid: 'same' };
   const trades = [

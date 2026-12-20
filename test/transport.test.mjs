@@ -12,6 +12,7 @@ test('only allowlisted read methods can use the broker client, never Telegram or
   };
   const call = client(A, send);
   assert.ok((await call('GetAccounts', {})).ok);
+  assert.ok((await call('GetInstrumentBy', {})).ok);
   await assert.rejects(call('OtherService'), /Service request failed/);
   const tg = telegram('1:dummy', async options => {
     assert.equal(options.hostname, 'api.telegram.org');
