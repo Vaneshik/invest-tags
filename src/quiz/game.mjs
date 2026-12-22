@@ -51,6 +51,30 @@ export function game({
   let creating = false,
     checking = false,
     nextCheck = 0;
+  let stopTimer;
+  async function stop(q) {
+    if (!q || q.counts || q.stopTried || current()?.poll !== q.poll) return;
+    edit(s => {
+      s.current.stopTried = true;
+    });
+    try {
+      const poll = await tg('stopPoll', { chat_id: group, message_id: q.message });
+      if (current()?.poll === q.poll) edit(s => closePoll(s.current, poll));
+    } catch {
+      // Telegram's own timer also closes the poll. A poll update may arrive separately.
+    }
+  }
+  function scheduleStop() {
+    clearTimeout(stopTimer);
+    const q = current();
+    if (!q || q.counts || q.stopTried || q.close < now()) return;
+    const id = q.poll;
+    stopTimer = setTimeout(() => {
+      if (current()?.poll === id) stop(current()).catch(() => {});
+    }, q.close - now());
+    stopTimer.unref();
+  }
+  scheduleStop();
   async function allowed(id) {
     const who = await tg('getChatMember', { chat_id: group, user_id: id });
     return member(who);
@@ -169,6 +193,7 @@ export function game({
         };
         s.recent = [q.key, ...s.recent.filter(x => x !== q.key)].slice(0, 256);
       });
+      scheduleStop();
       nextCheck = 0;
     } finally {
       creating = false;
@@ -231,17 +256,8 @@ export function game({
       if (read().result) await postResult();
       let q = current();
       if (!q || t < q.close) return;
-      if (!q.counts && t >= q.close + 15000 && !q.stopTried) {
-        edit(s => {
-          s.current.stopTried = true;
-        });
-        try {
-          const poll = await tg('stopPoll', { chat_id: group, message_id: q.message });
-          edit(s => closePoll(s.current, poll));
-        } catch {
-          /* An automatically closed Telegram poll can already be in the queue. */
-        }
-      }
+      await stop(q);
+      q = current();
       if (t < q.check) return;
       if (!q.fact) {
         let fact;

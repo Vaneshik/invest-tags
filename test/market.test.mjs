@@ -36,7 +36,7 @@ test('rotation includes a future race, with a full minute between vote cutoff an
     poll.options.map(o => o.text),
     q.options
   );
-  assert.equal(poll.close_date * 1000, q.close);
+  assert.ok(poll.close_date * 1000 > q.close && poll.close_date * 1000 < q.start);
   assert.match(poll.description, /13:06 до 13:36/);
   let queries = 0;
   const read = url => {

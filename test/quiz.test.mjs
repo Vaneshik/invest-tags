@@ -74,7 +74,10 @@ function fixture(t) {
         },
       };
     }
-    if (op === 'stopPoll') throw { status: 400 };
+    if (op === 'stopPoll') {
+      if (f.stopped) return f.stopped;
+      throw { status: 400 };
+    }
   };
   f.boot = () => {
     f.store = gameStore(dir, secret, group);
@@ -120,6 +123,16 @@ function fixture(t) {
   };
   return f;
 }
+
+test('stopPoll counts settle even when the automatic closed poll update never arrives', async t => {
+  const f = fixture(t);
+  await f.play();
+  await f.run(vote(1, 0));
+  f.stopped = closed([1, 0, 0]).poll;
+  await f.app.check();
+  assert.equal(f.store.read().players[1].all.points, 2);
+  assert.equal(f.store.read().current, null);
+});
 
 test('a rate-limited result survives a restart and does not award twice', async t => {
   const f = fixture(t);

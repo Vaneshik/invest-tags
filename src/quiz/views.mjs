@@ -206,7 +206,8 @@ export function pollBody(q, icons) {
     allow_adding_options: false,
     shuffle_options: false,
     protect_content: true,
-    close_date: Math.floor(q.close / 1000),
+    // Let stopPoll return the final counts first. Telegram still closes it if the bot is offline.
+    close_date: Math.floor(q.close / 1000) + 5,
     question: icon + ' ' + q.question,
     description: [
       q.note,
