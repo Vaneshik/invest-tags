@@ -165,6 +165,23 @@ export function game({
     if (now() >= q.close) nextCheck = 0;
   }
 
+  async function postResult() {
+    const pending = read().result;
+    if (!pending || now() < pending.after) return;
+    // Scoring is durable before delivery. Only retry a known rejection.
+    edit(s => {
+      delete s.result;
+    });
+    try {
+      await send(group, pending.card, pending.extra);
+    } catch (error) {
+      if (error.status === 429 && pending.retries < 3) {
+        edit(s => {
+          s.result = { ...pending, after: now() + 60000, retries: pending.retries + 1 };
+        });
+      } else throw error;
+    }
+  }
   async function check() {
     const t = now();
     if (checking || t < nextCheck) return;
@@ -173,6 +190,7 @@ export function game({
     try {
       for (const [id, p] of previews) if (p.expire <= t) previews.delete(id);
       for (const [id, p] of cache) if (p.expire <= t) cache.delete(id);
+      if (read().result) await postResult();
       let q = current();
       if (!q || t < q.close) return;
       if (!q.counts && t >= q.close + 15000 && !q.stopTried) {
@@ -222,12 +240,17 @@ export function game({
       q = current();
       const verified = complete(q) && !Object.values(q.votes).some(v => v.pending);
       if (!verified && !q.fact.void && t < q.seenAt + 180000) return;
-      const stats = edit(s => {
-        const result = verified && !q.fact.void ? award(s.players, q, q.fact.win) : null;
+      edit(s => {
+        const stats = verified && !q.fact.void ? award(s.players, q, q.fact.win) : null;
+        s.result = {
+          card: view.result(q, q.fact, stats),
+          extra: { ...q.extra, ...reply(q.message) },
+          after: t,
+          retries: 0,
+        };
         s.current = null;
-        return result;
       });
-      await send(group, view.result(q, q.fact, stats), { ...q.extra, ...reply(q.message) });
+      await postResult();
     } finally {
       checking = false;
     }

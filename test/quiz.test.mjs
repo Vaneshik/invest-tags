@@ -56,6 +56,10 @@ function fixture(t) {
   const tg = async (op, p) => {
     calls.push({ op, p });
     if (op === 'getChatMember') return { status: f.can ? 'member' : 'left' };
+    if (op === 'sendMessage' && f.limit) {
+      f.limit = false;
+      throw { status: 429 };
+    }
     if (op === 'sendPoll') {
       if (f.reject && p.question_entities) throw { status: 400 };
       return {
@@ -111,6 +115,28 @@ function fixture(t) {
   };
   return f;
 }
+
+test('a rate-limited result survives a restart and does not award twice', async t => {
+  const f = fixture(t);
+  await f.play();
+  await f.run(vote(1, 0));
+  await f.run(closed([1, 0, 0]));
+  f.limit = true;
+  await f.app.check();
+  assert.equal(f.store.read().result.retries, 1);
+  f.boot();
+  f.time += 60001;
+  await f.app.check();
+  assert.match(f.last().text, /Угадали 1 из 1/);
+  assert.equal(f.store.read().players[1].all.points, 2);
+  assert.equal(f.store.read().result, undefined);
+});
+test('a subtitle cannot disclose a hidden percentage', () => {
+  const title = 'Чистая прибыль «Дом.РФ» выросла на 36% за 11 месяцев // За 11 месяцев прирост составил 36%';
+  const q = cloze({ title, time: start, source: 'Статья', url: 'https://example.com' });
+  assert.equal(q.options[q.win], '36');
+  assert.doesNotMatch(q.question, /36|\/\//);
+});
 
 test('one public poll survives reopening, a duplicate update and a delayed final vote', async t => {
   const f = fixture(t);
