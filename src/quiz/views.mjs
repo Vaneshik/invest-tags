@@ -54,11 +54,37 @@ export function top(players, period, now, page = 0) {
   return { text: lines.join('\n'), icons, rows };
 }
 
-export function card(players, id, now) {
+function achievements(players, id, now) {
   const p = players[id];
   const earned = [...(p?.badges ?? [])];
   const rank = standings(players, 'all', now).find(r => r.id === String(id))?.rank;
   if (rank === 1) earned.push('leader');
+  return { rank, earned };
+}
+
+// Only visible game results can be added to a public profile.
+export function publicProfile(players, id, now) {
+  const p = players[id];
+  if (!p?.all.n || p.hidden) return [];
+  const { rank, earned } = achievements(players, id, now);
+  const stats = [
+    ...(rank ? ['№' + rank] : []),
+    signed(p.all.points) + ' очк.',
+    'попаданий ' + p.all.hits + '/' + p.all.n,
+    ...(p.run > 1 ? ['🔥×' + p.run] : []),
+  ];
+  const lines = [['🏆', stats.join(' · ')]];
+  for (const key of earned) {
+    if (!Object.hasOwn(badges, key)) continue;
+    const [icon, title] = badges[key];
+    lines.push([icon, title]);
+  }
+  return lines;
+}
+
+export function card(players, id, now) {
+  const p = players[id];
+  const { rank, earned } = achievements(players, id, now);
   const lines = [
     'Твоя зачётка',
     '',

@@ -13,6 +13,7 @@ import {
 import { home, guides, guide, button, homeRow, reports, back } from './menu.mjs';
 import { newRef } from '../storage/vault.mjs';
 import { miniButtons } from '../web/mini.mjs';
+import { shortName } from '../quiz/score.mjs';
 
 export const left = m => ['left', 'kicked'].includes(m.status) || (m.status === 'restricted' && !m.is_member);
 
@@ -29,7 +30,28 @@ function reportable(data) {
   );
 }
 
-export function createApp({ db, links, origin, chatId, tg, makeClient, username, news, emoji }) {
+function publicReturns(data) {
+  if (!reportable(data) || !data.twr.some(Number.isFinite)) return [];
+  return [30, 365].map((days, i) => {
+    const v = data.twr[i];
+    const value = Number.isFinite(v) ? (v > 0 ? '+' : '') + v.toFixed(2) + '%' : '—';
+    const icon = !Number.isFinite(v) ? null : Number(v.toFixed(2)) === 0 ? '➡️' : v > 0 ? '📈' : '📉';
+    return [icon, days + ' дней — ' + value];
+  });
+}
+
+export function createApp({
+  db,
+  links,
+  origin,
+  chatId,
+  tg,
+  makeClient,
+  username,
+  news,
+  emoji,
+  gameProfile = () => [],
+}) {
   const send = messenger(tg, emoji);
   const active = new Map();
   const confirmations = new Map();
@@ -182,10 +204,11 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username,
 
   // An expired credential does not invalidate other connections. If a
   // unique account is now missing, withdraw the tag until coverage is fixed.
-  async function saveCheck(id, old, resolved) {
+  async function saveCheck(id, old, resolved, manual = false) {
     const data = await calculate(old, resolved);
     data.version = old.version ?? 0;
     data.checked = Date.now();
+    if (manual) data.manualAt = data.checked;
     const changed = old.connections.some((c, i) => !c.disabled && data.connections[i].disabled);
     db.put(id, data, changed ? resolved.values : undefined);
     if (changed || (data.paused && !old.paused)) {
@@ -197,27 +220,33 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username,
     return data;
   }
 
-  // Caller already holds the per-user lock. A manual request always goes to the broker.
-  async function recalculate(id, data) {
-    return saveCheck(id, data, await refresh(id, data));
+  // The per-user lock also covers simultaneous requests from the group and private chat.
+  async function recalculate(id, data, manual = false) {
+    return saveCheck(id, data, await refresh(id, data), manual);
   }
 
-  async function forceProfit(id, data) {
+  async function checkedProfit(id, data, refreshNow = true) {
     const m = await member(id);
     if (!eligible(m)) {
       if (left(m)) forget(id);
       return { denied: true };
     }
     if (!data || data.removing) return {};
-    try {
-      data = await recalculate(id, data);
-    } catch {
-      return { failed: true };
-    }
-    const current = await member(id);
-    if (!eligible(current)) {
-      if (left(current)) forget(id);
-      return { denied: true };
+    if (!refreshNow) return { data };
+    let current = m;
+    const elapsed = Date.now() - data.manualAt;
+    const cached = elapsed >= 0 && elapsed < 60000 && (reportable(data) || data.paused);
+    if (!cached) {
+      try {
+        data = await recalculate(id, data, true);
+      } catch {
+        return { failed: true };
+      }
+      current = await member(id);
+      if (!eligible(current)) {
+        if (left(current)) forget(id);
+        return { denied: true };
+      }
     }
     try {
       await publish(id, data, current);
@@ -300,7 +329,7 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username,
     if (!data || data.removing) return display(id, home(), messageId);
     if (command === 'income') return report(id, data, messageId);
     if (command === 'status' || command === 'profit') {
-      const result = command === 'profit' ? await forceProfit(id, data) : { data };
+      const result = command === 'profit' ? await checkedProfit(id, data) : { data };
       if (result.denied) return tell(id, 'Для обновления нужно быть участником группы.');
       if (result.failed) return tell(id, 'Не удалось обновить расчёт. Последние данные доступны в /status.');
       return tell(
@@ -346,33 +375,35 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username,
     if (String(msg.chat.id) !== chatId || !['group', 'supergroup'].includes(msg.chat.type)) return;
     if (!msg.from?.id || msg.from.is_bot || msg.sender_chat || msg.forward_origin || msg.via_bot) return;
     if (isNews(msg)) return marketNews(msg);
-    const command = msg.text?.trim().toLowerCase();
-    if (command !== '/profit' && !(username && command === '/profit@' + username.toLowerCase())) return;
+    const match = msg.text
+      ?.trim()
+      .toLowerCase()
+      .match(/^\/(profit|info)(?:@(\w+))?$/);
+    if (!match || (match[2] && match[2] !== username?.toLowerCase())) return;
+    const info = match[1] === 'info';
     const id = msg.from.id;
     return lock(id, async () => {
-      const { data, denied, failed } = await forceProfit(id, db.get(id));
+      const { data, denied, failed } = await checkedProfit(id, db.get(id), !info);
       if (denied) return;
-      const values = reportable(data) ? data.twr : [];
-      const text = failed
-        ? 'Не удалось обновить расчёт. Повторите /profit позже.'
-        : values.some(Number.isFinite)
-          ? [30, 365]
-              .map((days, i) => {
-                const v = values[i];
-                const pct = Number.isFinite(v) ? (v > 0 ? '+' : '') + v.toFixed(2) + '%' : '—';
-                return days + ' дней — ' + pct;
-              })
-              .join('\n')
-          : reportable(data)
-            ? 'Пока не удалось рассчитать проценты. Причина — в /status в личке бота.'
-            : 'Нет свежего расчёта. Проверьте /status в личке бота.';
-      const icons = failed
-        ? []
-        : values.map(value => {
-            if (!Number.isFinite(value)) return null;
-            if (Number(value.toFixed(2)) === 0) return '➡️';
-            return value > 0 ? '📈' : '📉';
-          });
+      const lines = publicReturns(data);
+      if (info) {
+        const game = gameProfile(id);
+        if (lines.length && game.length) lines.push([null, '']);
+        lines.push(...game);
+        if (lines.length) lines.unshift(['🦆', shortName(msg.from)]);
+        else lines.push([null, 'Пока нет публичных результатов. Первый прогноз — /quiz.']);
+      } else if (!lines.length) {
+        lines.push([
+          null,
+          failed
+            ? 'Не удалось обновить расчёт. Повторите /profit позже.'
+            : reportable(data)
+              ? 'Пока не удалось рассчитать проценты. Причина — в /status в личке бота.'
+              : 'Нет свежего расчёта. Проверьте /status в личке бота.',
+        ]);
+      }
+      const text = lines.map(([, line]) => line).join('\n');
+      const icons = lines.map(([icon]) => icon);
       return send(
         {
           chat_id: chatId,

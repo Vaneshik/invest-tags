@@ -88,6 +88,7 @@ async function main() {
       origin,
       chatId: binding.group,
       username: me.username,
+      gameProfile: id => quiz?.publicProfile(id) ?? [],
       tg,
       news,
       emoji,
@@ -142,7 +143,7 @@ async function main() {
       if (u.callback_query && app) await app.callback(u.callback_query);
       if (u.message) {
         if (app && u.message.chat.type === 'private') await app.privateMessage(u.message);
-        else if (app && /^\/(?:profit|news)(?:@|\s|$)/i.test(u.message.text ?? ''))
+        else if (app && /^\/(?:profit|info|news)(?:@|\s|$)/i.test(u.message.text ?? ''))
           await app.groupMessage(u.message);
         else await binding.handle(u.message);
       }

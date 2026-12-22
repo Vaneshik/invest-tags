@@ -10,6 +10,8 @@ import { AccessError } from '../src/transport.mjs';
 import { web } from '../src/web/server.mjs';
 import { validateBatch } from '../src/portfolio/connections.mjs';
 import { tokenMenu } from '../src/telegram/messages.mjs';
+import { publicProfile } from '../src/quiz/views.mjs';
+import { award } from '../src/quiz/score.mjs';
 
 const A = 'unit-only-token-A',
   B = 'unit-only-token-B',
@@ -17,7 +19,7 @@ const A = 'unit-only-token-A',
   C = 'unit-only-token-C';
 const cash = units => ({ currency: 'rub', units: String(units), nano: 0 });
 
-function fixture(t, emoji) {
+function fixture(t, emoji, gameProfile) {
   const db = vault(':memory:', randomBytes(32), '-123');
   t.after(() => db.close());
   const pending = links();
@@ -96,6 +98,7 @@ function fixture(t, emoji) {
     origin: 'https://example.test',
     chatId: '-123',
     username: 'TestBot',
+    gameProfile,
     emoji,
     tg,
     makeClient,
@@ -597,7 +600,7 @@ test('profit hint is registered only for the configured chat', async () => {
   assert.deepEqual(calls[1].scope, { type: 'chat', chat_id: '-123' });
   assert.deepEqual(
     calls[1].commands.map(x => x.command),
-    ['profit', 'quiz', 'top']
+    ['info', 'profit', 'quiz', 'top']
   );
 });
 test('only TWR reaches a public message and tag, while private status keeps all metrics', async t => {
@@ -638,10 +641,115 @@ test('private profit bypasses the timer and preserves the last snapshot on bank 
   assert.match(f.last().text, /Modified Dietz/);
   const old = f.db.get(f.id);
   assert.equal(old.history.length, 1);
+  old.manualAt -= 60000;
+  f.db.put(f.id, old);
   f.offline.add(A);
   await f.command('/profit');
   assert.match(f.last().text, /Не удалось обновить/);
   assert.deepEqual(f.db.get(f.id), old);
+});
+
+test('group info shows only the sender’s visible game record and cached TWR', async t => {
+  const players = {};
+  const f = fixture(
+    t,
+    new Map([
+      ['🦆', '34'],
+      ['📈', '25'],
+    ]),
+    id => publicProfile(players, id, Date.now())
+  );
+  const msg = {
+    text: '/info@TestBot',
+    from: { id: f.id, first_name: 'Саша' },
+    chat: { id: -123, type: 'supergroup' },
+    message_id: 7,
+    is_topic_message: true,
+    message_thread_id: 5,
+    reply_to_message: { from: { id: 99 } },
+  };
+  for (let i = 0; i < 5; i++)
+    award(
+      players,
+      {
+        kind: 'rate',
+        options: ['a', 'b', 'c'],
+        close: Date.now(),
+        votes: { [f.id]: { name: 'Саша', choice: 0 }, 99: { name: 'Другой', choice: 1 } },
+      },
+      0
+    );
+  await f.app.groupMessage(msg);
+  assert.match(f.last().text, /№1 · \+10 очк\. · попаданий 5\/5/);
+  assert.match(f.last().text, /Допуск к лабе/);
+  assert.match(f.last().text, /Батя потока/);
+  assert.doesNotMatch(f.last().text, /Другой|счет|токен|%/i);
+  await f.submit([A]);
+  const reads = f.reads.length;
+  const tags = f.tags.length;
+  const profile = f.db.get(f.id);
+  profile.twr = [5.55, 9.99];
+  profile.profits = [99999, 77777];
+  profile.historyAwards = ['return'];
+  f.db.put(f.id, profile);
+  f.offline.add(A);
+  await f.app.groupMessage(msg);
+  assert.equal(f.last().message_thread_id, 5);
+  assert.equal(f.last().reply_parameters.message_id, 7);
+  assert.ok(f.last().protect_content);
+  assert.match(f.last().text, /📈 30 дней — \+5.55%/);
+  assert.match(f.last().text, /365 дней — \+9.99%/);
+  assert.match(f.last().text, /Автомат/);
+  assert.doesNotMatch(
+    JSON.stringify(f.last()),
+    /99999|77777|₽|Воскрешение|Двойной плюс|unit-only|Счетов|Другой/
+  );
+  assert.equal(f.reads.length, reads);
+  assert.equal(f.tags.length, tags);
+  players[f.id].hidden = true;
+  await f.app.groupMessage({ ...msg, text: '/info' });
+  assert.doesNotMatch(f.last().text, /Допуск|Батя|попаданий|очк\./);
+  profile.history.at(-1).time -= 2 * DAY;
+  f.db.put(f.id, profile);
+  await f.app.groupMessage(msg);
+  assert.doesNotMatch(f.last().text, /%|Саша|очк\./);
+  const count = f.messages.length;
+  for (const extra of [
+    { text: '/info @other' },
+    { text: '/info@OtherBot' },
+    { sender_chat: {} },
+    { forward_origin: {} },
+    { chat: { type: 'group', id: -456 } },
+  ])
+    await f.app.groupMessage({ ...msg, ...extra });
+  f.member.status = 'left';
+  await f.app.groupMessage(msg);
+  assert.equal(f.messages.length, count);
+});
+
+test('profit forces one refresh across group and DM, expires and invalidates on token changes', async t => {
+  const f = fixture(t);
+  await f.submit([A]);
+  const msg = { text: '/profit', from: { id: f.id }, chat: { id: -123, type: 'supergroup' }, message_id: 3 };
+  const count = () => f.reads.filter(r => r.method === 'GetPortfolio').length;
+  const before = count();
+  await Promise.all([f.command('/profit'), f.app.groupMessage(msg), f.command('/profit')]);
+  assert.equal(count(), before + 1);
+  const data = f.db.get(f.id);
+  data.manualAt -= 60000;
+  f.db.put(f.id, data);
+  await f.app.groupMessage(msg);
+  assert.equal(count(), before + 2);
+  await f.submit([B], data.connections[0].ref);
+  const replaced = count();
+  await f.app.groupMessage(msg);
+  assert.equal(count(), replaced + 1);
+  assert.doesNotMatch(f.last().text, /10\.00%|₽|Modified/);
+  f.member.status = 'left';
+  const sent = f.messages.length;
+  await f.app.groupMessage(msg);
+  assert.equal(f.messages.length, sent);
+  assert.equal(f.db.get(f.id), undefined);
 });
 
 test('private navigation edits a protected message and opens actions for the chosen token', async t => {

@@ -131,6 +131,8 @@ test('stopPoll counts settle even when the automatic closed poll update never ar
   f.stopped = closed([1, 0, 0]).poll;
   await f.app.check();
   assert.equal(f.store.read().players[1].all.points, 2);
+  assert.match(JSON.stringify(f.app.publicProfile(1)), /Допуск к лабе/);
+  assert.equal(f.financeCalls, 0);
   assert.equal(f.store.read().current, null);
 });
 

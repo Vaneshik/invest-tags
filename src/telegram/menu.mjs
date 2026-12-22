@@ -21,7 +21,8 @@ export async function registerMenu(tg, origin, chatId, withNews = false) {
     await tg('setMyCommands', {
       scope: { type: 'chat', chat_id: chatId },
       commands: [
-        { command: 'profit', description: 'Моя доходность за 30 и 365 дней' },
+        { command: 'info', description: 'Моя доходность и игровые ачивки' },
+        { command: 'profit', description: 'Обновить и показать доходность' },
         { command: 'quiz', description: '🔮 Прогноз' },
         { command: 'top', description: '🏆 Рейтинг' },
         ...extra,
@@ -72,7 +73,8 @@ export const guides = {
     text: [
       'В группе',
       '/quiz — прогноз · /top — рейтинг',
-      '/profit — показать свои проценты',
+      '/info — мои проценты и игровые ачивки',
+      '/profit — обновить проценты и тег',
       '',
       'В личке',
       '/badges — зачётка и правила игры',

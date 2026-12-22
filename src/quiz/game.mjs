@@ -488,5 +488,5 @@ export function game({
     }
     return true;
   }
-  return { handle, check, forget };
+  return { handle, check, forget, publicProfile: id => view.publicProfile(read().players, id, now()) };
 }
