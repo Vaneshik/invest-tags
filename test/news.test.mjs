@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { shortlist } from '../src/news/market.mjs';
-import { createNews, render, summarize } from '../src/news/digest.mjs';
+import { headlines, shortlist } from '../src/news/market.mjs';
+import { createNews, finalists, render, select, twoStage } from '../src/news/digest.mjs';
+import { scoreBatch } from '../src/news/luna.mjs';
 import { createApp } from '../src/telegram/app.mjs';
 import { registerMenu } from '../src/telegram/menu.mjs';
 import { sync } from '../src/news/sync.mjs';
@@ -66,12 +67,26 @@ test('a later resumption is visible next to a trading halt and a central bank de
   assert.equal(shortlist(feed(...rows), now).length, 3);
 });
 
-test('OpenAI receives only public fields, cannot invent IDs, numbers, links or markup', async () => {
+const grades = scores => ({
+  ok: true,
+  json: async () => ({
+    status: 'completed',
+    output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(scores) }] }],
+  }),
+});
+const folder = t => {
+  const dir = mkdtempSync(join(tmpdir(), 'invest-luna-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
+
+test('both stages send only public fields, never accept invented IDs, numbers, links or markup', async t => {
   const items = shortlist(feed(row), now);
-  const [picked] = await summarize(
-    [{ ...items[0], unexpected: 'secret-data' }],
-    'test-key',
-    async (url, params) => {
+  const [picked] = await twoStage([{ ...items[0], unexpected: 'secret-data' }], {
+    key: 'test-key',
+    dir: folder(t),
+    at: now,
+    request: async (url, params) => {
       assert.equal(url, 'https://api.openai.com/v1/responses');
       assert.equal(params.redirect, 'error');
       assert.equal(params.headers.Authorization, 'Bearer test-key');
@@ -80,9 +95,9 @@ test('OpenAI receives only public fields, cannot invent IDs, numbers, links or m
       assert.equal(body.store, false);
       assert.equal(body.text.format.strict, true);
       assert.deepEqual(Object.keys(JSON.parse(body.input)[0]), ['id', 'source', 'title', 'time']);
-      return reply([event]);
-    }
-  );
+      return body.text.format.name === 'market_scores' ? grades({ 0: 90 }) : reply([event]);
+    },
+  });
   assert.equal(picked.url, row.url);
   for (const events of [
     [event, event],
@@ -91,18 +106,115 @@ test('OpenAI receives only public fields, cannot invent IDs, numbers, links or m
     [{ id: 0, why: 'https://example.test' }],
     [{ id: 0, why: '<b>BUY</b>' }],
   ]) {
-    await assert.rejects(summarize(items, 'test-key', async () => reply(events)));
+    assert.throws(() => select(items, events));
   }
 });
 
 test('a repeated headline is kept as a link without a redundant AI explanation', async () => {
   const items = shortlist(feed(row), now);
-  const [picked] = await summarize(items, 'test-key', async () =>
-    reply([{ id: 0, why: 'Акционеры утвердили дивиденды.' }])
-  );
+  const [picked] = select(items, [{ id: 0, why: 'Акционеры утвердили дивиденды.' }]);
+  assert.equal(select(items, [{ id: 0, why: 'Условия сделки не раскрыты.' }])[0].why, '');
   assert.equal(picked.why, '');
   assert.equal(picked.title, row.title);
   assert.doesNotMatch(render([picked], now), /ИИ ·/);
+});
+
+test('rank previously excluded headlines without a ticker, preserve subheadings, deduplicate exact headlines', () => {
+  const a = {
+    ...row,
+    title: 'Замороженный процент // Обсуждается мораторий по долгам компании',
+    tickers: [],
+  };
+  const b = { ...row, title: 'Соглашение о продаже крупного пакета акций', tickers: [] };
+  const halt = {
+    ...row,
+    title: 'О приостановке торгов ценными бумагами',
+    source: 'moex',
+    url: 'https://moex.com/n1',
+    tickers: [],
+  };
+  const items = headlines(
+    feed(
+      a,
+      b,
+      { ...b, title: b.title.toLowerCase() },
+      halt,
+      { ...a, source: 'telegram' },
+      { ...a, url: 'https://bad.example' }
+    ),
+    now
+  );
+  assert.deepEqual(
+    items.map(x => x.title),
+    [a.title, b.title, halt.title]
+  );
+  const h = { ...items[2], score: 10 };
+  const top = finalists([...Array.from({ length: 105 }, () => ({ ...items[0], score: 90 })), h]);
+  assert.equal(top.length, 100);
+  assert.ok(top.includes(h));
+});
+
+test('score in batches and reuse scores across windows, including 0, without paying twice', async t => {
+  const items = Array.from({ length: 204 }, (_, i) => ({
+    source: 'РБК',
+    time: now,
+    title: 'Акции компании номер ' + i,
+  }));
+  const calls = [];
+  const opts = {
+    dir: folder(t),
+    key: 'unit',
+    at: now,
+    request: async (_, params) => {
+      const body = JSON.parse(params.body),
+        data = JSON.parse(body.input);
+      calls.push([body.text.format.name, data.length]);
+      if (body.text.format.name === 'market_digest') return reply([event]);
+      return grades(Object.fromEntries(data.map(x => [x.id, x.id === 1 ? 85 : 0])));
+    },
+  };
+  const first = await twoStage(items, opts);
+  assert.deepEqual(
+    calls.map(x => x[1]),
+    [100, 100, 4, 3]
+  );
+  assert.deepEqual(await twoStage(items, opts), first);
+  assert.equal(calls.length, 4);
+  await twoStage([...items.slice(1), { ...items[0], title: 'Новая публикация' }], {
+    ...opts,
+    at: now + 3600000,
+  });
+  assert.deepEqual(calls.slice(4), [['market_scores', 1]]);
+});
+
+test('reject incomplete and malformed scores, resume after a failed batch', async t => {
+  const one = headlines(feed(row), now);
+  for (const bad of [{}, { 0: -1 }, { 0: 101 }, { 0: 0.5 }, { 1: 80 }, { 0: 10, 1: 11 }, [95]])
+    await assert.rejects(scoreBatch(one, 'test', async () => grades(bad)));
+  const dir = folder(t),
+    items = Array.from({ length: 101 }, (_, i) => ({ ...one[0], title: 'Новость ' + i }));
+  const opts = {
+    dir,
+    at: now,
+    key: 'test',
+    request: async (_, p) => {
+      const data = JSON.parse(JSON.parse(p.body).input);
+      return grades(data.length === 1 ? {} : Object.fromEntries(data.map(x => [x.id, 0])));
+    },
+  };
+  await assert.rejects(twoStage(items, opts));
+  const seen = [];
+  assert.deepEqual(
+    await twoStage(items, {
+      ...opts,
+      request: async (_, p) => {
+        seen.push(JSON.parse(JSON.parse(p.body).input).length);
+        return grades({ 0: 1 });
+      },
+    }),
+    []
+  );
+  assert.deepEqual(seen, [1]);
 });
 
 test('one shared digest, no key needed, persist the limit even on failure and restart', async t => {
@@ -119,7 +231,8 @@ test('one shared digest, no key needed, persist the limit even on failure and re
     now: () => time,
     request: async () => {
       calls++;
-      if (calls === 2) throw new Error('offline');
+      if (calls === 1) return grades({ 0: 83 });
+      if (calls === 3) throw new Error('offline');
       return reply([event]);
     },
   };
@@ -130,15 +243,15 @@ test('one shared digest, no key needed, persist the limit even on failure and re
   writeFileSync(keyFile, 'test-key');
   const news = createNews(options);
   const results = await Promise.all([news(), news(), news()]);
-  assert.equal(calls, 1);
+  assert.equal(calls, 2);
   for (const text of results) assert.ok(text.includes(event.why));
-  assert.equal(await createNews(options)(), plain);
+  assert.equal(await createNews(options)(), results[0]);
   time += 31 * 60000;
   await assert.rejects(news());
-  writeFileSync(file, JSON.stringify({ ...feed(row), asOf: time }));
+  writeFileSync(file, JSON.stringify({ ...feed(row, { ...row, title: 'Вторая новость' }), asOf: time }));
   assert.match(await news(), /дивиденды/);
   assert.match(await createNews(options)(), /дивиденды/);
-  assert.equal(calls, 2);
+  assert.equal(calls, 3);
 });
 
 test('private relay only accepts fresh bounded snapshots and preserves the previous file on failure', async t => {

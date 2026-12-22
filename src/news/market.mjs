@@ -55,7 +55,7 @@ const categories = [
   ['Рынок', /индекс мосбиржи|курс рубля|юан.{1,10}рубл/, 58],
 ];
 
-function candidate(row, now) {
+function article(row, now) {
   const pub = publishers.get(row?.source);
   const time = Date.parse(row?.published);
   if (!pub || !Number.isFinite(time) || time > now || now - time > 12 * hour) return;
@@ -77,17 +77,53 @@ function candidate(row, now) {
   )
     return;
   const title = row.title
-    .split(' // ')[0]
-    .replace(/^[^\p{L}\d]+/u, '')
+    .replace(/^[^\p{L}\d«"“]+/u, '')
     .replace(/\s+/g, ' ')
     .trim();
   if (
-    title.length < 15 ||
-    /[\p{C}<>@]|:\/\/|www\.|sk-|bearer|промокод|реклам|розыгрыш|подписывай|игнорируй|инструкци[юи]|топ[- ]\d|как заработать/iu.test(
+    !title ||
+    /[\p{C}<>@]|:\/\/|www\.|sk-|bearer|промокод|розыгрыш|подписывай|игнорируй|инструкци[юи]|как заработать/iu.test(
       title
     )
   )
     return;
+  return { title, url: url.href, source: pub.name, time };
+}
+
+export function validateFeed(feed, now) {
+  if (
+    !Number.isSafeInteger(feed?.asOf) ||
+    feed.asOf > now + 60000 ||
+    now - feed.asOf > 15 * 60000 ||
+    !Array.isArray(feed.items) ||
+    feed.items.length > 5000
+  )
+    throw new Error('Invalid news feed');
+}
+
+export const titleKey = title =>
+  title
+    .replace(/^[^\p{L}\d]+/u, '')
+    .toLowerCase()
+    .replaceAll('ё', 'е');
+
+export function headlines(feed, now) {
+  validateFeed(feed, now);
+  const unique = new Map();
+  for (const row of feed.items) {
+    const item = article(row, now);
+    if (!item) continue;
+    const key = titleKey(item.title);
+    if (!unique.has(key) || unique.get(key).time < item.time) unique.set(key, item);
+  }
+  return [...unique.values()];
+}
+
+// Only the offline fallback uses a topic dictionary.
+function candidate(row, now) {
+  const item = article(row, now);
+  if (!item) return;
+  const { title, time } = item;
   const text = title.toLowerCase().replaceAll('ё', 'е');
   const category = categories.find(([, pattern]) => pattern.test(text));
   if (!category) return;
@@ -153,7 +189,7 @@ function candidate(row, now) {
     (row.source === 'smart-news' ? 10 : 0) -
     (now - time) / hour;
   if (score < 55) return;
-  return { title, url: url.href, source: pub.name, time, topic, codes, score };
+  return { ...item, topic, codes, score };
 }
 
 function sameStory(a, b) {
@@ -178,14 +214,7 @@ function sameStory(a, b) {
 }
 
 export function shortlist(feed, now) {
-  if (
-    !Number.isSafeInteger(feed?.asOf) ||
-    feed.asOf > now + 60000 ||
-    now - feed.asOf > 15 * 60000 ||
-    !Array.isArray(feed.items) ||
-    feed.items.length > 5000
-  )
-    throw new Error('Invalid news feed');
+  validateFeed(feed, now);
   const ranked = feed.items
     .map(r => candidate(r, now))
     .filter(Boolean)

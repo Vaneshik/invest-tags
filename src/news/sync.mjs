@@ -1,7 +1,7 @@
 import { writeFile, rename } from 'node:fs/promises';
 import { setTimeout as wait } from 'node:timers/promises';
 import { isIPv4 } from 'node:net';
-import { shortlist } from './market.mjs';
+import { validateFeed } from './market.mjs';
 
 // Runs in a separate container. Only the public snapshot volume is shared.
 export async function sync(peer, file, request = fetch) {
@@ -16,7 +16,7 @@ export async function sync(peer, file, request = fetch) {
     throw new Error('Invalid snapshot');
   const body = await response.text();
   if (Buffer.byteLength(body) !== size) throw new Error('Incomplete snapshot');
-  shortlist(JSON.parse(body), Date.now());
+  validateFeed(JSON.parse(body), Date.now());
   await writeFile(file + '.tmp', body, { mode: 0o644 });
   await rename(file + '.tmp', file);
 }

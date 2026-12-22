@@ -108,6 +108,7 @@ async function main() {
     }
   }
 
+  const newsJobs = new Set();
   while (!stopping.signal.aborted) {
     if (Date.now() >= nextMenuAttempt) {
       try {
@@ -135,11 +136,17 @@ async function main() {
     if (stopping.signal.aborted) break;
     for (const u of updates) {
       if (stopping.signal.aborted) break;
-      await handle(u);
+      // Initial ranking can take several batches. Keep other commands responsive.
+      if (app && news && /^\/news(?:@\w+)?\s*$/i.test(u.message?.text ?? '')) {
+        if (newsJobs.size >= 12) await Promise.race(newsJobs);
+        const reply = handle(u).finally(() => newsJobs.delete(reply));
+        newsJobs.add(reply);
+      } else await handle(u);
       if (!app && binding.group) activate();
       offset = u.update_id + 1;
     }
   }
+  await Promise.allSettled(newsJobs);
   await job;
   if (server.listening) await new Promise(resolve => server.close(resolve));
 }
