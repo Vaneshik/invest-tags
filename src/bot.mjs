@@ -4,7 +4,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { needsUpdate } from './portfolio/returns.mjs';
 import { createNews } from './news/digest.mjs';
 import { createApp, left } from './telegram/app.mjs';
-import { registerMenu } from './telegram/menu.mjs';
+import { registerMenu, privateCommandMenu } from './telegram/menu.mjs';
 import { loadEmoji } from './telegram/emoji.mjs';
 import { game } from './quiz/game.mjs';
 import { gameStore } from './quiz/store.mjs';
@@ -61,6 +61,7 @@ async function main() {
   if (dir === '/data') chmodSync(dir, 0o700);
   const token = secret('telegram');
   const tg = telegram(token);
+  const ensureMenu = privateCommandMenu(tg);
   const identify = telegramLaunch(token);
   const me = await tg('getMe');
   const emoji = await loadEmoji(tg, process.env.EMOJI_PACK);
@@ -133,6 +134,7 @@ async function main() {
 
   async function handle(u) {
     try {
+      if (u.message) await ensureMenu(u.message);
       const change = u.chat_member;
       if (app && String(change?.chat.id) === binding.group && left(change.new_chat_member)) {
         quiz?.forget(change.new_chat_member.user.id);

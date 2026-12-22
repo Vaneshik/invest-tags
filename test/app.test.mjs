@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { links } from '../src/web/mini.mjs';
 import { vault } from '../src/storage/vault.mjs';
 import { createApp } from '../src/telegram/app.mjs';
-import { commands, registerMenu } from '../src/telegram/menu.mjs';
+import { commands, registerMenu, privateCommandMenu } from '../src/telegram/menu.mjs';
 import { DAY } from '../src/portfolio/returns.mjs';
 import { AccessError } from '../src/transport.mjs';
 import { web } from '../src/web/server.mjs';
@@ -646,6 +646,24 @@ test('private profit bypasses the timer and preserves the last snapshot on bank 
   await f.command('/profit');
   assert.match(f.last().text, /Не удалось обновить/);
   assert.deepEqual(f.db.get(f.id), old);
+});
+
+test('menu override is private, retries transient failures and skips repeat writes', async () => {
+  const calls = [];
+  const ensure = privateCommandMenu(async (method, body) => {
+    assert.equal(method, 'setChatMenuButton');
+    calls.push(body);
+    if (calls.length === 1) throw Error('offline');
+  });
+  const m = { chat: { type: 'private', id: 10 }, from: { id: 10 }, text: '/badges' };
+  await ensure({ ...m, chat: { type: 'group', id: -1 } });
+  await ensure({ ...m, from: { id: 11 } });
+  await ensure({ ...m, text: 'hello' });
+  assert.equal(calls.length, 0);
+  await ensure(m);
+  await ensure(m);
+  await ensure({ ...m, text: '/info' });
+  assert.deepEqual(calls, Array(2).fill({ chat_id: 10, menu_button: { type: 'commands' } }));
 });
 
 test('private info shows the profile, calculation time and financial visibility without refreshing or posting', async t => {

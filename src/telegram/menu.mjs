@@ -32,6 +32,33 @@ export async function registerMenu(tg, chatId, withNews = false) {
   for (const menu of menus) await tg('setMyCommands', { ...menu, language_code: 'ru' });
 }
 
+// Telegram can acknowledge a new default but keep returning the old Web App.
+// Apply an explicit override on the first private command, without storing IDs on disk.
+export function privateCommandMenu(tg) {
+  const ready = new Set();
+  return async message => {
+    const id = message?.chat?.id;
+    if (
+      !id ||
+      message.chat.type !== 'private' ||
+      message.from?.id !== id ||
+      message.from.is_bot ||
+      message.forward_origin ||
+      message.via_bot ||
+      !message.text?.startsWith('/') ||
+      ready.has(id)
+    )
+      return;
+    try {
+      await tg('setChatMenuButton', { chat_id: id, menu_button: { type: 'commands' } });
+      if (ready.size >= 512) ready.delete(ready.values().next().value);
+      ready.add(id);
+    } catch {
+      // The command itself still works. Retry on the next interaction.
+    }
+  };
+}
+
 export const button = (text, callback_data) => ({ text, callback_data });
 export const homeRow = [button('Меню', 'home')];
 export const reports = [button('Доходность', 'status'), button('Выплаты', 'income')];
