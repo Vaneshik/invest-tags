@@ -5,6 +5,7 @@ import { needsUpdate } from './portfolio/returns.mjs';
 import { createNews } from './news/digest.mjs';
 import { createApp, left } from './telegram/app.mjs';
 import { registerMenu } from './telegram/menu.mjs';
+import { loadEmoji } from './telegram/emoji.mjs';
 import { vault, readKey } from './storage/vault.mjs';
 import { web } from './web/server.mjs';
 import { setup } from './telegram/setup.mjs';
@@ -59,6 +60,7 @@ async function main() {
   const tg = telegram(token);
   const identify = telegramLaunch(token);
   const me = await tg('getMe');
+  const emoji = await loadEmoji(tg, process.env.EMOJI_PACK);
   const binding = setup({ dir, me, tg });
   const pending = links();
   const news = process.env.NEWS_FILE ? createNews({ file: process.env.NEWS_FILE, dir }) : undefined;
@@ -75,7 +77,7 @@ async function main() {
     } finally {
       key.fill(0);
     }
-    app = createApp({ db, links: pending, origin, chatId: binding.group, username: me.username, tg, news });
+    app = createApp({ db, links: pending, origin, chatId: binding.group, username: me.username, tg, news, emoji });
     job = schedule(app);
     console.log('Invest Tags запущен.');
   }

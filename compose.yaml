@@ -28,6 +28,7 @@ services:
       - "127.0.0.1:${PROXY_PORT:-18743}:8080"
     environment:
       DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
+      EMOJI_PACK: ${EMOJI_PACK:-}
       CHAT_ID: ${CHAT_ID:-}
       OWNER_ID: ${OWNER_ID:-}
       OWNER_LINK_HASH: ${OWNER_LINK_HASH:-}

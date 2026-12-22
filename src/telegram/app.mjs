@@ -1,4 +1,4 @@
-import { newsView } from './news.mjs';
+import { messenger } from './emoji.mjs';
 import { tag, needsUpdate } from '../portfolio/returns.mjs';
 import { confirmConnection, statusText, incomeText, removalMenu, tokenMenu } from './messages.mjs';
 import {
@@ -28,7 +28,8 @@ function reportable(data) {
   );
 }
 
-export function createApp({ db, links, origin, chatId, tg, makeClient, username, news }) {
+export function createApp({ db, links, origin, chatId, tg, makeClient, username, news, emoji }) {
+  const send = messenger(tg, emoji);
   const active = new Map();
   const confirmations = new Map();
 
@@ -40,16 +41,19 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username,
       if (active.get(id) === operation) active.delete(id);
     });
   }
-  const tell = (id, text, keyboard) =>
-    tg('sendMessage', {
-      chat_id: id,
-      text,
-      protect_content: true,
-      link_preview_options: { is_disabled: true },
-      ...(keyboard ? { reply_markup: { inline_keyboard: miniButtons(origin, keyboard) } } : {}),
-    });
+  const tell = (id, text, keyboard, icon) =>
+    send(
+      {
+        chat_id: id,
+        text,
+        protect_content: true,
+        link_preview_options: { is_disabled: true },
+        ...(keyboard ? { reply_markup: { inline_keyboard: miniButtons(origin, keyboard) } } : {}),
+      },
+      { icons: icon ? [icon] : undefined }
+    );
   const member = id => tg('getChatMember', { chat_id: chatId, user_id: id });
-  const display = (id, { text, keyboard }) => tell(id, text, keyboard);
+  const display = (id, { text, keyboard, icon }) => tell(id, text, keyboard, icon);
   const setTag = (id, value) => tg('setChatMemberTag', { chat_id: chatId, user_id: id, tag: value });
   const pendingRemoval = id => db.get(id)?.removing;
   const refresh = (id, data) =>
@@ -273,7 +277,7 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username,
           ? 'Нет доступа ко всем счетам. Проверьте /tokens.'
           : 'Не удалось получить все выплаты. Попробуйте /income позже.';
     }
-    return tell(id, text, [[button('Моя доходность', 'status')], homeRow]);
+    return tell(id, text, [[button('Моя доходность', 'status')], homeRow], '💰');
   }
 
   async function menu(id, page = 0) {
@@ -303,11 +307,12 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username,
       const result = command === 'profit' ? await forceProfit(id, data) : { data };
       if (result.denied) return tell(id, 'Для обновления нужно быть участником группы.');
       if (result.failed) return tell(id, 'Не удалось обновить расчёт. Последние данные доступны в /status.');
-      return tell(id, statusText(result.data), [
-        [button('Выплаты', 'income'), button('Как считаем', 'method')],
-        manage,
-        homeRow,
-      ]);
+      return tell(
+        id,
+        statusText(result.data),
+        [[button('Выплаты', 'income'), button('Как считаем', 'method')], manage, homeRow],
+        '💎'
+      );
     }
     return display(id, home(data));
   }
@@ -330,12 +335,14 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username,
         ...(msg.is_topic_message ? { message_thread_id: msg.message_thread_id } : {}),
       });
     }
-    return tg('sendMessage', {
-      chat_id: msg.chat.type === 'private' ? msg.chat.id : chatId,
-      ...newsView(issue),
-      ...(msg.message_id ? { reply_parameters: { message_id: msg.message_id } } : {}),
-      ...(msg.is_topic_message ? { message_thread_id: msg.message_thread_id } : {}),
-    });
+    return send(
+      {
+        chat_id: msg.chat.type === 'private' ? msg.chat.id : chatId,
+        ...(msg.message_id ? { reply_parameters: { message_id: msg.message_id } } : {}),
+        ...(msg.is_topic_message ? { message_thread_id: msg.message_thread_id } : {}),
+      },
+      { issue }
+    );
   }
 
   async function groupMessage(msg) {
@@ -362,13 +369,23 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username,
           : reportable(data)
             ? 'Пока не удалось рассчитать проценты. Причина — в /status в личке бота.'
             : 'Нет свежего расчёта. Проверьте /status в личке бота.';
-      return tg('sendMessage', {
-        chat_id: chatId,
-        text,
-        protect_content: true,
-        reply_parameters: { message_id: msg.message_id },
-        ...(msg.is_topic_message ? { message_thread_id: msg.message_thread_id } : {}),
-      });
+      const icons = failed
+        ? []
+        : values.map(value => {
+            if (!Number.isFinite(value)) return null;
+            if (Number(value.toFixed(2)) === 0) return '➡️';
+            return value > 0 ? '📈' : '📉';
+          });
+      return send(
+        {
+          chat_id: chatId,
+          text,
+          protect_content: true,
+          reply_parameters: { message_id: msg.message_id },
+          ...(msg.is_topic_message ? { message_thread_id: msg.message_thread_id } : {}),
+        },
+        { icons }
+      );
     });
   }
 

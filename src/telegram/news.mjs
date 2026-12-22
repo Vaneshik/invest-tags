@@ -20,18 +20,18 @@ const topics = [
   [/упал|падени|снизил|подешев/i, '📉'],
 ];
 
-function story({ title, url, source, time, why }) {
+function story({ title, url, source, time, why }, iconFor) {
   const icon = topics.find(([pattern]) => pattern.test(title))?.[1] ?? '🗞';
   const [main, sub] = title.split(' // ');
   const headline = sub && main.length < 36 && sub.length > main.length ? sub : main;
   const link = '<a href="' + escape(url) + '"><b>' + escape(headline) + '</b></a>';
   const byline = '<i>' + escape(source) + ' · ' + date.format(time) + '</i>';
   const detail = why ? '<blockquote expandable>' + escape(why) + '</blockquote>' : '';
-  return [icon + ' ' + link, byline, detail].filter(Boolean).join('\n');
+  return [iconFor(icon) + ' ' + link, byline, detail].filter(Boolean).join('\n');
 }
 
-export function newsView({ items }) {
-  const lines = ['🦆 <b>Чё по рынку за сутки?</b>', ...items.map(story)];
+export function newsView({ items }, iconFor = icon => icon) {
+  const lines = [iconFor('🦆') + ' <b>Чё по рынку за сутки?</b>', ...items.map(item => story(item, iconFor))];
   if (!items.length) lines.push('За сутки важных новостей не нашлось.');
   if (items.some(i => i.why)) lines.push('<i>Аннотации · Luna</i>');
   return {

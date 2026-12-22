@@ -45,6 +45,7 @@ export const back = [homeRow];
 export function home(data) {
   if (!data || data.removing)
     return {
+      icon: '🦆',
       text: [
         'Invest Tags',
         '',
@@ -67,6 +68,7 @@ export function home(data) {
           ? 'Ваш тег — ' + data.published
           : 'Тег пока не установлен. Подробнее в разделе «Моя доходность».';
   return {
+    icon: '🦆',
     text: [
       'Invest Tags',
       state,

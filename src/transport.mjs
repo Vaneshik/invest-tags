@@ -35,6 +35,7 @@ const telegramMethods = new Set([
   'getMe',
   'getChat',
   'getChatMember',
+  'getStickerSet',
   'getUpdates',
   'setChatMemberTag',
   'sendMessage',

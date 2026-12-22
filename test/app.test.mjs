@@ -17,7 +17,7 @@ const A = 'unit-only-token-A',
   C = 'unit-only-token-C';
 const cash = units => ({ currency: 'rub', units: String(units), nano: 0 });
 
-function fixture(t) {
+function fixture(t, emoji) {
   const db = vault(':memory:', randomBytes(32), '-123');
   t.after(() => db.close());
   const pending = links();
@@ -93,6 +93,7 @@ function fixture(t) {
     origin: 'https://example.test',
     chatId: '-123',
     username: 'TestBot',
+    emoji,
     tg,
     makeClient,
   });
@@ -520,6 +521,22 @@ test('an outage cannot keep an outdated return published indefinitely', async t 
   await f.app.update(f.id);
   assert.equal(f.member.tag, 'М+10.0% Г+10.0%');
 });
+test('custom emoji in group profit only reflect the two visible percentages', async t => {
+  const f = fixture(t, new Map([['📈', '123']]));
+  await f.submit([A]);
+  await f.app.groupMessage({
+    chat: { type: 'supergroup', id: -123 },
+    from: { id: f.id },
+    text: '/profit',
+    message_id: 37,
+  });
+  const reply = f.last();
+  assert.equal(reply.text, '📈 30 дней — +10.00%\n📈 365 дней — +10.00%');
+  assert.deepEqual(reply.entities.map(e => e.custom_emoji_id), ['123', '123']);
+  assert.equal(reply.protect_content, true);
+  assert.equal(f.member.tag, 'М+10.0% Г+10.0%');
+});
+
 test('admins and owners can connect and share only their own percentages in the bound chat', async t => {
   const f = fixture(t);
   f.member.status = 'administrator';
