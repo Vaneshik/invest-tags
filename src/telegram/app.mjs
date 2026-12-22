@@ -1,3 +1,4 @@
+import { newsView, newsControls } from './news.mjs';
 import { tag, needsUpdate } from '../portfolio/returns.mjs';
 import { confirmConnection, statusText, incomeText, removalMenu, tokenMenu } from './messages.mjs';
 import {
@@ -28,6 +29,7 @@ function reportable(data) {
 }
 
 export function createApp({ db, links, origin, chatId, tg, makeClient, username, news }) {
+  const controls = newsControls(tg, chatId);
   const active = new Map();
   const confirmations = new Map();
 
@@ -319,32 +321,24 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username,
   async function marketNews(msg) {
     if (msg.chat.type === 'private' && !eligible(await member(msg.from.id)))
       return tell(msg.from.id, 'Сводка доступна участникам подключённой группы.');
-    let text;
+    let issue;
     try {
-      text = await news();
+      issue = await news();
     } catch {
-      text = 'Лента рынка сейчас недоступна. Попробуйте /news позже.';
+      return tg('sendMessage', {
+        chat_id: msg.chat.id,
+        text: '🦆 Лента притормозила. Попробуй /news чуть позже.',
+        ...(msg.is_topic_message ? { message_thread_id: msg.message_thread_id } : {}),
+      });
     }
-    return tg('sendMessage', {
+    const message = await tg('sendMessage', {
       chat_id: msg.chat.type === 'private' ? msg.chat.id : chatId,
-      text,
-      parse_mode: 'HTML',
-      link_preview_options: { is_disabled: true },
+      ...newsView(issue),
       ...(msg.message_id ? { reply_parameters: { message_id: msg.message_id } } : {}),
       ...(msg.is_topic_message ? { message_thread_id: msg.message_thread_id } : {}),
-      reply_markup: {
-        inline_keyboard: [
-          [
-            { text: 'Сигналы РЦБ', url: 'https://t.me/cbrstocks' },
-            { text: 'РБК Инвестиции', url: 'https://t.me/invdaily' },
-          ],
-          [
-            { text: 'MarketTwits', url: 'https://t.me/markettwits' },
-            { text: 'Финам · сигналы', url: 'https://t.me/finamalert' },
-          ],
-        ],
-      },
     });
+    controls.remember(message, issue);
+    return message;
   }
 
   async function groupMessage(msg) {
@@ -402,6 +396,7 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username,
   }
 
   async function callback(q) {
+    if (String(q.data).startsWith('news:')) return controls.handle(q);
     const id = q.from?.id;
     if (!id || q.from.is_bot || q.message?.chat?.type !== 'private' || q.message.chat.id !== id) return;
     await tg('answerCallbackQuery', { callback_query_id: q.id }).catch(() => {});

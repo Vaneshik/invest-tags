@@ -84,27 +84,6 @@ export function select(items, events, verified = {}) {
   });
 }
 
-const escape = s =>
-  s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
-const clock = new Intl.DateTimeFormat('ru-RU', {
-  hour: '2-digit',
-  minute: '2-digit',
-  timeZone: 'Europe/Moscow',
-});
-export function render(items, asOf) {
-  const lines = ['<b>Рынок РФ · 12 часов</b>   ' + clock.format(asOf) + ' МСК'];
-  for (const { title, url, source, time, why } of items) {
-    const text = '<a href="' + escape(url) + '">' + escape(title) + '</a>';
-    lines.push(
-      [text, why && 'ИИ · ' + escape(why), '<i>' + escape(source) + ' · ' + clock.format(time) + '</i>']
-        .filter(Boolean)
-        .join('\n')
-    );
-  }
-  if (!items.length) lines.push('За это время существенных новостей в ленте не нашлось.');
-  return lines.join('\n\n');
-}
-
 // Persist the attempt before sending so restarts and API failures cannot
 // trigger repeated charges. This file contains only a timestamp.
 function reserve(dir, now) {
@@ -218,7 +197,7 @@ export function createNews({
         if (e?.code !== 'ENOENT') console.warn('Сводка рынка доступна только по заголовкам.');
       }
     }
-    cached = render(result ?? shortlist(feed, at).slice(0, 5), feed.asOf);
+    cached = { items: result ?? shortlist(feed, at).slice(0, 5), asOf: feed.asOf };
     expires = at + ttl;
     return cached;
   }

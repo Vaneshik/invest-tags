@@ -4,9 +4,10 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { headlines, shortlist } from '../src/news/market.mjs';
-import { createNews, finalists, render, select, twoStage } from '../src/news/digest.mjs';
+import { createNews, finalists, select, twoStage } from '../src/news/digest.mjs';
 import { scoreBatch } from '../src/news/luna.mjs';
 import { articleReader, extract } from '../src/news/articles.mjs';
+import { newsView, spin } from '../src/telegram/news.mjs';
 import { createApp } from '../src/telegram/app.mjs';
 import { registerMenu } from '../src/telegram/menu.mjs';
 import { sync } from '../src/news/sync.mjs';
@@ -49,8 +50,8 @@ test('only recent, material market stories and publisher links survive filtering
   assert.equal(ranked.length, 1);
   assert.equal(ranked[0].title, row.title);
   assert.throws(() => shortlist(feed(row), now + 16 * 60000));
-  assert.match(render(ranked, now), /a=1&amp;b=2/);
-  assert.match(render([], now), /не нашлось/);
+  assert.match(newsView({ items: ranked, asOf: now }).text, /a=1&amp;b=2/);
+  assert.match(newsView({ items: [], asOf: now }).text, /не нашлось/);
 });
 
 test('a later resumption is visible next to a trading halt and a central bank decision', () => {
@@ -117,7 +118,7 @@ test('a repeated headline is kept as a link without a redundant AI explanation',
   assert.equal(select(items, [{ id: 0, why: 'Условия сделки не раскрыты.' }])[0].why, '');
   assert.equal(picked.why, '');
   assert.equal(picked.title, row.title);
-  assert.doesNotMatch(render([picked], now), /ИИ ·/);
+  assert.doesNotMatch(newsView({ items: [picked], asOf: now }, true).text, /ИИ ·/);
 });
 
 test('rank previously excluded headlines without a ticker, preserve subheadings, deduplicate exact headlines', () => {
@@ -240,19 +241,19 @@ test('one shared digest, no key needed, persist the limit even on failure and re
   };
   writeFileSync(file, JSON.stringify(feed(row)));
   const plain = await createNews(options)();
-  assert.match(plain, /дивиденды/);
+  assert.match(newsView(plain).text, /дивиденды/);
   assert.equal(calls, 0);
   writeFileSync(keyFile, 'test-key');
   const news = createNews(options);
   const results = await Promise.all([news(), news(), news()]);
   assert.equal(calls, 2);
-  for (const text of results) assert.ok(text.includes(event.why));
-  assert.equal(await createNews(options)(), results[0]);
+  for (const issue of results) assert.ok(newsView(issue, true).text.includes(event.why));
+  assert.deepEqual(await createNews(options)(), results[0]);
   time += 31 * 60000;
   await assert.rejects(news());
   writeFileSync(file, JSON.stringify({ ...feed(row, { ...row, title: 'Вторая новость' }), asOf: time }));
-  assert.match(await news(), /дивиденды/);
-  assert.match(await createNews(options)(), /дивиденды/);
+  assert.match(newsView(await news()).text, /дивиденды/);
+  assert.match(newsView(await createNews(options)()).text, /дивиденды/);
   assert.equal(calls, 3);
 });
 
@@ -423,11 +424,123 @@ test('private relay only accepts fresh bounded snapshots and preserves the previ
   assert.equal(readFileSync(path, 'utf8'), text);
 });
 
+test('news buttons edit only the original message and spin privately without fetching a new issue', async () => {
+  const calls = [];
+  let builds = 0;
+  const chat = { id: -42, type: 'supergroup' };
+  const tg = async (method, p) => {
+    calls.push({ method, ...p });
+    if (method === 'sendMessage') return { message_id: 5, chat };
+  };
+  const issue = {
+    asOf: Date.now(),
+    items: [
+      {
+        title: 'Акционеры утвердили дивиденды',
+        why: 'Отсечка 29 декабря.',
+        url: row.url,
+        source: 'РБК',
+        time: now,
+      },
+    ],
+  };
+  const app = createApp({
+    chatId: '-42',
+    tg,
+    news: async () => {
+      builds++;
+      return issue;
+    },
+  });
+  await app.groupMessage({ from: { id: 1 }, chat, message_id: 4, text: '/news' });
+  const press = (data, overrides = {}) =>
+    app.callback({ id: 'cb', from: { id: 2 }, message: { chat, message_id: 5 }, data, ...overrides });
+  const brief = calls[0];
+  assert.match(brief.text, /💸/);
+  assert.doesNotMatch(brief.text, /РБК|декабря|ИИ ·/);
+  await press('news:full');
+  const full = calls.at(-1);
+  assert.equal(full.method, 'editMessageText');
+  assert.equal(full.message_id, 5);
+  assert.equal(full.chat_id, chat.id);
+  assert.match(full.text, /Отсечка 29 декабря/);
+  assert.match(full.text, /РБК/);
+  assert.equal(full.reply_markup.inline_keyboard[0][0].callback_data, 'news:short');
+  await press('news:full');
+  assert.equal(calls.at(-1).method, 'answerCallbackQuery');
+  await press('news:short');
+  assert.equal(calls.at(-1).text, brief.text);
+  const n = calls.length;
+  await press('news:spin');
+  await press('news:spin');
+  assert.equal(calls.length, n + 2);
+  assert.notEqual(calls[n].text, calls[n + 1].text);
+  for (const p of calls.slice(n)) {
+    assert.equal(p.method, 'answerCallbackQuery');
+    assert.equal(p.show_alert, true);
+    assert.match(p.text, /Акционеры утвердили дивиденды/);
+    assert.ok(p.text.length <= 200);
+  }
+  await press('news:full', { message: { chat: { id: -43, type: 'group' }, message_id: 5 } });
+  assert.equal(calls.length, n + 2);
+  await press('news:full', { message: { chat, message_id: 6 } });
+  assert.match(calls.at(-1).text, /устарел/);
+  issue.asOf -= 13 * 3600000;
+  await press('news:spin');
+  assert.match(calls.at(-1).text, /устарел/);
+  assert.equal(builds, 1);
+});
+
+test('private news controls are bound to the recipient and do not route to portfolio controls', async () => {
+  const calls = [];
+  const chat = { type: 'private', id: 71 };
+  const tg = async (method, p) => {
+    calls.push(method);
+    if (method === 'getChatMember') return { status: 'member' };
+    if (method === 'sendMessage') return { chat, message_id: 77 };
+  };
+  const news = async () => ({ asOf: Date.now(), items: shortlist(feed(row), now) });
+  const app = createApp({ chatId: '-1', news, tg });
+  await app.privateMessage({ chat, from: { id: 71 }, text: '/news' });
+  const press = id =>
+    app.callback({ id: 'cb', message: { chat, message_id: 77 }, from: { id }, data: 'news:full' });
+  await press(72);
+  assert.equal(calls.at(-1), 'sendMessage');
+  await press(71);
+  assert.equal(calls.at(-1), 'editMessageText');
+});
+
+test('a short preview keeps the link and escapes HTML, even for long article titles', () => {
+  const item = {
+    url: row.url,
+    source: 'РБК',
+    time: now,
+    why: 'Один & два',
+    title: 'Процент // Суд & банк ' + 'слово '.repeat(35),
+  };
+  const issue = { items: [item], asOf: now };
+  const brief = newsView(issue);
+  const full = newsView(issue, true);
+  assert.match(brief.text, /⚖️.*Суд &amp; банк.*…/);
+  assert.doesNotMatch(brief.text, /Процент/);
+  assert.match(full.text, /Процент .*Один &amp; два/s);
+  assert.ok(spin([item]).text.length <= 200);
+  const win = spin([item], undefined, () => 0);
+  assert.match(win.text, /🦆  🦆  🦆/);
+  assert.notEqual(spin([item], win.joke, () => 0).joke, win.joke);
+  assert.equal(newsView({ items: [], asOf: now }).reply_markup, undefined);
+});
+
 test('news is shared, scoped to the group and its members and never reads a portfolio', async () => {
   const sent = [];
   let status = 'member';
   const tg = async (method, p) => (method === 'getChatMember' ? { status } : sent.push(p));
-  const app = createApp({ chatId: '-1', username: 'Example', tg, news: async () => '<b>Рынок</b>' });
+  const app = createApp({
+    chatId: '-1',
+    username: 'Example',
+    tg,
+    news: async () => ({ items: shortlist(feed(row), now), asOf: now }),
+  });
   const msg = {
     from: { id: 3 },
     chat: { id: -1, type: 'supergroup' },
@@ -448,7 +561,10 @@ test('news is shared, scoped to the group and its members and never reads a port
   await app.groupMessage(msg);
   assert.equal(sent[0].message_thread_id, 7);
   assert.equal(sent[0].parse_mode, 'HTML');
-  assert.ok(sent[0].reply_markup.inline_keyboard.flat().some(b => b.url === 'https://t.me/cbrstocks'));
+  assert.deepEqual(
+    sent[0].reply_markup.inline_keyboard.flat().map(b => b.callback_data),
+    ['news:full', 'news:spin']
+  );
   const privateMsg = { from: msg.from, chat: { type: 'private', id: 3 }, text: '/news' };
   await app.privateMessage(privateMsg);
   assert.equal(sent[0].text, sent[1].text);

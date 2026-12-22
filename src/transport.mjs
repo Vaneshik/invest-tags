@@ -38,6 +38,7 @@ const telegramMethods = new Set([
   'getUpdates',
   'setChatMemberTag',
   'sendMessage',
+  'editMessageText',
   'answerCallbackQuery',
   'setMyCommands',
   'setChatMenuButton',
