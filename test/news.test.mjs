@@ -553,6 +553,6 @@ test('news is shared, scoped to the group and its members and never reads a port
   status = 'left';
   await app.privateMessage(privateMsg);
   assert.match(sent[2].text, /участникам/);
-  await registerMenu(tg, 'https://example.test', '-1', true);
+  await registerMenu(tg, '-1', true);
   for (const menu of sent.slice(3, 5)) assert.ok(menu.commands.some(c => c.command === 'news'));
 });

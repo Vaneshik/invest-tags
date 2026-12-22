@@ -1,7 +1,7 @@
 import { counts } from './messages.mjs';
-import { miniURL } from '../web/mini.mjs';
 
 export const commands = [
+  ['info', 'Мой профиль · доходность и ачивки'],
   ['start', 'Главное меню'],
   ['connect', 'Подключить счета'],
   ['profit', 'Обновить доходность'],
@@ -13,30 +13,23 @@ export const commands = [
   ['disconnect', 'Отключить все счета и удалить историю'],
 ].map(([command, description]) => ({ command, description }));
 
-export async function registerMenu(tg, origin, chatId, withNews = false) {
+export async function registerMenu(tg, chatId, withNews = false) {
   const extra = withNews ? [{ command: 'news', description: '🦆 Новости за сутки' }] : [];
-  const scope = { type: 'all_private_chats' };
-  await tg('setMyCommands', { scope, commands: [...commands, ...extra] });
+  const menus = [{ scope: { type: 'all_private_chats' }, commands: [...commands, ...extra] }];
   if (chatId)
-    await tg('setMyCommands', {
+    menus.push({
       scope: { type: 'chat', chat_id: chatId },
       commands: [
-        { command: 'info', description: 'Моя доходность и игровые ачивки' },
+        { command: 'info', description: 'Мой профиль · доходность и ачивки' },
         { command: 'profit', description: 'Обновить и показать доходность' },
         { command: 'quiz', description: '🔮 Прогноз' },
         { command: 'top', description: '🏆 Рейтинг' },
         ...extra,
       ],
     });
-  try {
-    await tg('setChatMenuButton', {
-      menu_button: { type: 'web_app', text: 'Подключить', web_app: { url: miniURL(origin) } },
-    });
-  } catch (e) {
-    if (e.status !== 400) throw e;
-    await tg('setChatMenuButton', { menu_button: { type: 'commands' } });
-    console.warn('Telegram отклонил адрес мини-приложения. Проверьте DOMAIN и HTTPS.');
-  }
+  for (const menu of menus) await tg('setMyCommands', menu);
+  await tg('setChatMenuButton', { menu_button: { type: 'commands' } });
+  for (const menu of menus) await tg('setMyCommands', { ...menu, language_code: 'ru' });
 }
 
 export const button = (text, callback_data) => ({ text, callback_data });
@@ -77,6 +70,7 @@ export const guides = {
       '/profit — обновить проценты и тег',
       '',
       'В личке',
+      '/info — мой профиль и видимость ачивок',
       '/badges — зачётка и правила игры',
       '/status — доходность и прибыль',
       '/income — купоны и дивиденды',

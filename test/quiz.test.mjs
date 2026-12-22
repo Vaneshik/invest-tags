@@ -130,6 +130,19 @@ function fixture(t) {
   return f;
 }
 
+test('first active forecast appears before a player has points, without disclosing their choice', async t => {
+  const f = fixture(t);
+  await f.run(command('/quiz'));
+  assert.match(JSON.stringify(f.app.publicProfile(1)), /Голосование до/);
+  await f.run(vote(1, 0));
+  const pending = JSON.stringify(f.app.publicProfile(1));
+  assert.match(pending, /Прогноз принят · итог после/);
+  assert.doesNotMatch(pending, /Вниз|Саша|PROFILE_CANARY/);
+  assert.doesNotMatch(JSON.stringify(f.app.publicProfile(2)), /Прогноз принят/);
+  f.app.forget(1);
+  assert.deepEqual(f.app.publicProfile(1), []);
+});
+
 test('stopPoll counts settle even when the automatic closed poll update never arrives', async t => {
   const f = fixture(t);
   await f.play();

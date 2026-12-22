@@ -293,7 +293,7 @@
       returnLink(info.username);
       if (!ok) {
         if (!inTelegram)
-          return problem('Подключение счетов', 'В личке бота нажмите «Подключить» или отправьте /connect.');
+          return problem('Подключение счетов', 'Откройте /connect в личке бота.');
         return problem('Не удалось открыть форму', info.error);
       }
       code = info.code;

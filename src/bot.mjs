@@ -160,7 +160,7 @@ async function main() {
   while (!stopping.signal.aborted) {
     if (Date.now() >= nextMenuAttempt) {
       try {
-        await registerMenu(tg, origin, binding.group, !!news);
+        await registerMenu(tg, binding.group, !!news);
         nextMenuAttempt = Infinity;
       } catch {
         console.warn('Меню команд временно недоступно. Повтор через 5 минут.');

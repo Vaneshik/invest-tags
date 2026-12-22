@@ -63,9 +63,22 @@ function achievements(players, id, now) {
 }
 
 // Only visible game results can be added to a public profile.
-export function publicProfile(players, id, now) {
+export function publicProfile(players, id, now, round) {
   const p = players[id];
-  if (!p?.all.n || p.hidden) return [];
+  const vote = round?.votes?.[id];
+  if (p?.hidden || vote?.left) return [];
+  const pending = [];
+  if (round) {
+    const asset =
+      round.symbols?.join(' / ') ?? (round.kind === 'rate' ? 'Ставка ЦБ' : (round.code ?? 'Раунд'));
+    const voted = vote?.name && vote.choice != null;
+    const state =
+      voted && now < round.check
+        ? 'Прогноз принят · итог после ' + roundTime(round, round.check)
+        : active(round, now);
+    pending.push(['🔮', asset + ' · ' + state]);
+  }
+  if (!p?.all.n) return pending.length ? pending : [['🔮', 'Первый прогноз · /quiz']];
   const { rank, earned } = achievements(players, id, now);
   const stats = [
     ...(rank ? ['№' + rank] : []),
@@ -74,12 +87,14 @@ export function publicProfile(players, id, now) {
     ...(p.run > 1 ? ['🔥×' + p.run] : []),
   ];
   const lines = [['🏆', stats.join(' · ')]];
+  if (!rank) lines.push([null, 'Для рейтинга · ' + p.all.n + '/5 прогнозов']);
+  if (p.race?.n) lines.push(['🏁', 'Гонки · ' + p.race.hits + '/' + p.race.n]);
   for (const key of earned) {
     if (!Object.hasOwn(badges, key)) continue;
     const [icon, title] = badges[key];
     lines.push([icon, title]);
   }
-  return lines;
+  return [...lines, ...pending];
 }
 
 export function card(players, id, now) {
@@ -242,9 +257,10 @@ export function pollBody(q, icons) {
   return data;
 }
 
+function roundTime(q, t) {
+  return q.kind === 'market' ? new Date(t + 10800000).toISOString().slice(11, 16) + ' МСК' : time(t);
+}
 export function active(q, now) {
-  const when = t =>
-    q.kind === 'market' ? new Date(t + 10800000).toISOString().slice(11, 16) + ' МСК' : time(t);
-  if (now < q.close) return 'Голосование до ' + when(q.close);
-  return now < q.check ? 'Итог после ' + when(q.check) : 'Ждём данные';
+  if (now < q.close) return 'Голосование до ' + roundTime(q, q.close);
+  return now < q.check ? 'Итог после ' + roundTime(q, q.check) : 'Ждём данные';
 }

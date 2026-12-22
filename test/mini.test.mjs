@@ -120,8 +120,7 @@ test('signed mini app launch binds a server-side edit and does not expose identi
   assert.equal(starts, 1);
   assert.equal(connections, 1);
 });
-test('only account editing buttons open a Mini App, menu error keeps slash commands', async t => {
-  const noLog = t.mock.method(console, 'warn', () => {});
+test('account editing buttons open a Mini App and the chat menu opens slash commands', async () => {
   const origin = 'https://example.test';
   const buttons = miniButtons(origin, [
     [
@@ -132,13 +131,9 @@ test('only account editing buttons open a Mini App, menu error keeps slash comma
   assert.equal(buttons[0][0].web_app.url, origin + '/app');
   assert.equal(buttons[0][1].callback_data, 'status');
   const commands = [];
-  await registerMenu(async (name, payload) => {
-    commands.push([name, payload]);
-    if (payload.menu_button?.type === 'web_app') throw Object.assign(new Error(), { status: 400 });
-  }, origin);
+  await registerMenu(async (name, payload) => commands.push([name, payload]));
   assert.equal(commands[0][0], 'setMyCommands');
-  assert.equal(commands.at(-1)[1].menu_button.type, 'commands');
-  assert.equal(noLog.mock.callCount(), 1);
+  assert.equal(commands.find(([m]) => m === 'setChatMenuButton')[1].menu_button.type, 'commands');
 });
 
 test('new links replace old links, expire, and carry the operation only on the server', () => {

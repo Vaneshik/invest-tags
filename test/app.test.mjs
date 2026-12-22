@@ -299,13 +299,11 @@ test('membership, links, private callbacks and serialized updates are bound to o
 
 test('global Telegram command hints and start menu actions are available without BotFather', async t => {
   const calls = [];
-  await registerMenu(async (m, b) => calls.push([m, b]), 'https://example.test');
+  await registerMenu(async (m, b) => calls.push([m, b]));
   assert.equal(calls[0][1].scope.type, 'all_private_chats');
-  assert.deepEqual(calls[1][1].menu_button, {
-    type: 'web_app',
-    text: 'Подключить',
-    web_app: { url: 'https://example.test/app' },
-  });
+  assert.deepEqual(calls[1][1].menu_button, { type: 'commands' });
+  assert.equal(calls[0][1].commands[0].command, 'info');
+  assert.deepEqual(calls[2][1], { ...calls[0][1], language_code: 'ru' });
   const f = fixture(t);
   for (const { command } of commands) await f.command('/' + command);
   await f.command('/start');
@@ -596,7 +594,8 @@ test('admins and owners can connect and share only their own percentages in the 
 
 test('profit hint is registered only for the configured chat', async () => {
   const calls = [];
-  await registerMenu(async (m, b) => calls.push(b), 'https://example.test', '-123');
+  await registerMenu(async (m, b) => calls.push(b), '-123');
+  assert.deepEqual(calls.at(-1), { ...calls[1], language_code: 'ru' });
   assert.deepEqual(calls[1].scope, { type: 'chat', chat_id: '-123' });
   assert.deepEqual(
     calls[1].commands.map(x => x.command),
@@ -647,6 +646,35 @@ test('private profit bypasses the timer and preserves the last snapshot on bank 
   await f.command('/profit');
   assert.match(f.last().text, /Не удалось обновить/);
   assert.deepEqual(f.db.get(f.id), old);
+});
+
+test('private info shows the profile, calculation time and financial visibility without refreshing or posting', async t => {
+  const f = fixture(t, undefined, () => [['🔮', 'BTC · Прогноз принят']]);
+  await f.command('/info');
+  assert.match(f.last().text, /BTC · Прогноз принят/);
+  assert.match(f.last().text, /connect/);
+  await f.submit([AB]);
+  const n = f.reads.length;
+  await f.command('/info@TestBot');
+  assert.equal(f.last().chat_id, f.id);
+  assert.equal(f.last().protect_content, true);
+  assert.match(f.last().text, /30 дней — \+3.64%/);
+  assert.match(f.last().text, /Расчёт · .*МСК/);
+  assert.match(f.last().text, /ачивки в группе · скрыты/);
+  assert.deepEqual(
+    f.buttons().map(b => b.callback_data),
+    ['g:card', 'g:money']
+  );
+  assert.equal(f.reads.length, n);
+  const before = f.messages.length;
+  await f.command('/info@OtherBot');
+  await f.command('/info user');
+  assert.equal(f.messages.length, before);
+  await f.app.setInfoBadges(f.id, await f.app.accountAwards(f.id));
+  await f.command('/info');
+  assert.match(f.last().text, /ачивки в группе · включены/);
+  assert.match(f.last().text, /Стипендия/);
+  assert.ok(f.messages.every(m => m.chat_id === f.id));
 });
 
 test('group info shows only the sender’s visible game record and cached TWR', async t => {

@@ -390,6 +390,66 @@ export function createApp({
     );
   }
 
+  function profileLines(user, data) {
+    const id = user.id;
+    const lines = publicReturns(data);
+
+    const game = gameProfile(id);
+    if (lines.length && game.length) lines.push([null, '']);
+    lines.push(...game);
+    if (reportable(data) && data.infoBadges?.enabled === true) {
+      const awards = Object.entries(accountBadges)
+        .filter(([key]) => data.infoBadges.earned.includes(key))
+        .map(([, [icon, title]]) => [icon, title]);
+      if (awards.length) {
+        if (lines.length) lines.push([null, '']);
+        lines.push(...awards);
+      }
+    }
+    if (lines.length) lines.unshift(['🦆', shortName(user)]);
+    else lines.push([null, 'Пока нет публичных результатов. Первый прогноз — /quiz.']);
+
+    return lines;
+  }
+
+  async function privateInfo(user) {
+    const id = user.id;
+    const { data, denied } = await checkedProfit(id, db.get(id), false);
+    if (denied) return tell(id, 'Профиль доступен участникам подключённой группы.');
+    const lines = profileLines(user, data);
+    lines.push([null, '']);
+    if (!data) lines.push([null, 'Подключить счета · /connect']);
+    else {
+      if (data.paused) lines.push([null, 'Проверь доступ к счетам · /tokens']);
+      else if (!reportable(data) || !data.twr.some(Number.isFinite))
+        lines.push([null, 'Нет свежих процентов · /profit']);
+      else {
+        const updated = new Date(data.history.at(-1).time).toLocaleString('ru-RU', {
+          timeZone: 'Europe/Moscow',
+          day: 'numeric',
+          month: 'short',
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+        lines.push([null, 'Расчёт · ' + updated + ' МСК']);
+      }
+      const visibility = data.infoBadges?.enabled === true ? 'включены' : 'скрыты';
+      lines.push([null, 'Финансовые ачивки в группе · ' + visibility]);
+    }
+    const row = [button('Зачётка', 'g:card')];
+    if (data) row.push(button('Видимость ачивок', 'g:money'));
+    return send(
+      {
+        chat_id: id,
+        text: lines.map(([, line]) => line).join('\n'),
+        protect_content: true,
+        link_preview_options: { is_disabled: true },
+        reply_markup: { inline_keyboard: [row] },
+      },
+      { icons: lines.map(([icon]) => icon) }
+    );
+  }
+
   async function groupMessage(msg) {
     if (String(msg.chat.id) !== chatId || !['group', 'supergroup'].includes(msg.chat.type)) return;
     if (!msg.from?.id || msg.from.is_bot || msg.sender_chat || msg.forward_origin || msg.via_bot) return;
@@ -404,23 +464,8 @@ export function createApp({
     return lock(id, async () => {
       const { data, denied, failed } = await checkedProfit(id, db.get(id), !info);
       if (denied) return;
-      const lines = publicReturns(data);
-      if (info) {
-        const game = gameProfile(id);
-        if (lines.length && game.length) lines.push([null, '']);
-        lines.push(...game);
-        if (reportable(data) && data.infoBadges?.enabled === true) {
-          const awards = Object.entries(accountBadges)
-            .filter(([key]) => data.infoBadges.earned.includes(key))
-            .map(([, [icon, title]]) => [icon, title]);
-          if (awards.length) {
-            if (lines.length) lines.push([null, '']);
-            lines.push(...awards);
-          }
-        }
-        if (lines.length) lines.unshift(['🦆', shortName(msg.from)]);
-        else lines.push([null, 'Пока нет публичных результатов. Первый прогноз — /quiz.']);
-      } else if (!lines.length) {
+      const lines = info ? profileLines(msg.from, data) : publicReturns(data);
+      if (!lines.length) {
         lines.push([
           null,
           failed
@@ -461,6 +506,11 @@ export function createApp({
       confirmations.delete(id);
       if (!command)
         return tell(id, 'Выберите действие в меню. Если отправили сюда токен, отзовите его в Т‑Банке.', back);
+      if (command === 'info') {
+        const match = msg.text.trim().match(/^\/info(?:@(\w+))?$/i);
+        if (!match || (match[1] && match[1].toLowerCase() !== username?.toLowerCase())) return;
+        return privateInfo(msg.from);
+      }
       return navigate(id, command);
     });
   }
