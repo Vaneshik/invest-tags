@@ -47,7 +47,7 @@ export function game({
   const previews = new Map();
   const cache = new Map();
   const url = 'https://t.me/' + me.username + '?start=badges';
-  const privateLink = { text: 'Моя зачётка', url };
+  const privateLink = { text: 'Зачётка', url };
   let creating = false,
     checking = false,
     nextCheck = 0;
@@ -89,6 +89,19 @@ export function game({
       }
       const lookup = s => s && pack?.get(s.replaceAll('\ufe0f', ''));
       if (icons && pack) prefixLines(data, icons, lookup);
+      // Link each quote in the proof, after any emoji have shifted UTF-16 offsets.
+      if (card.sources?.length) {
+        const proof = data.text.split('\n')[1] ?? '';
+        const parts = card.sources.length === 1 ? [proof] : proof.split('  ·  ');
+        let offset = data.text.indexOf('\n') + 1;
+        if (parts.length === card.sources.length && parts.every(Boolean)) {
+          data.entities ??= [];
+          for (const [i, part] of parts.entries()) {
+            data.entities.push({ type: 'text_link', url: card.sources[i].url, offset, length: part.length });
+            offset += part.length + '  ·  '.length;
+          }
+        }
+      }
       if (rows)
         data.reply_markup = {
           inline_keyboard: rows.map(row =>
@@ -124,7 +137,7 @@ export function game({
   const card = id => view.card(read().players, id, now());
   const board = (period = 'all', page = 0) => {
     const top = view.top(read().players, period, now(), page);
-    top.rows.push([privateLink]);
+    top.rows[0].push(privateLink);
     return top;
   };
 
@@ -133,11 +146,7 @@ export function game({
     const extra = topic(m);
     if (current()) {
       const q = current();
-      return send(
-        group,
-        { text: view.active(q, now()), rows: [[privateLink]] },
-        { ...q.extra, ...reply(q.message) }
-      );
+      return send(group, { text: view.active(q, now()) }, { ...q.extra, ...reply(q.message) });
     }
     if (creating) return;
     creating = true;
@@ -332,7 +341,7 @@ export function game({
   }
   function settings(id) {
     const p = read().players[id];
-    const rows = [...view.tabs];
+    const rows = [];
     if (p)
       rows.push([
         view.button(p.hidden ? 'Вернуть в топ' : 'Скрыть из топа', p.hidden ? 'show' : 'hide'),
@@ -340,7 +349,7 @@ export function game({
       ]);
     return {
       text: 'Голоса в Telegram открыты. Игра хранит имя, ID, активный голос, очки, серии, значки и дневной зачёт за 30 дней. После итога бот удаляет подробности голосования. Для прогнозов нужны только публичные данные рынка.\n\nСкрытие действует при следующем выводе топа. Уже отправленные сообщения и голоса в Telegram остаются. Удаление игрового профиля не отключает счета.',
-      rows,
+      rows: [...rows, [view.button('← Зачётка', 'card')]],
     };
   }
   async function callback(q) {
@@ -469,12 +478,7 @@ export function game({
     if (String(m.chat.id) === group && ['group', 'supergroup'].includes(m.chat.type)) {
       if (cmd === 'quiz') await start(m);
       else if (cmd === 'top') await send(group, board(), topic(m));
-      else
-        await send(
-          group,
-          { text: 'Игровые значки и личные достижения — в личке с ботом.', rows: [[privateLink]] },
-          topic(m)
-        );
+      else await send(group, { text: 'Ачивки в личке', rows: [[privateLink]] }, topic(m));
     } else if (privateUser(m)) {
       const id = m.from.id;
       if (!(await allowed(id))) await send(id, { text: 'Игра доступна участникам подключённой группы.' });

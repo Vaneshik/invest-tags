@@ -17,7 +17,8 @@ export async function loadEmoji(tg, name) {
     if (set.sticker_type !== 'custom_emoji') return;
     const ids = new Map();
     for (const { emoji, custom_emoji_id: id } of set.stickers) {
-      if (emoji && typeof id === 'string' && /^\d{1,20}$/.test(id)) ids.set(emoji.replaceAll('\ufe0f', ''), id);
+      if (emoji && typeof id === 'string' && /^\d{1,20}$/.test(id))
+        ids.set(emoji.replaceAll('\ufe0f', ''), id);
     }
     if (ids.size) {
       console.log('Загружено эмодзи Telegram: ' + ids.size);
@@ -56,7 +57,8 @@ export function messenger(tg, pack) {
     return id ? '<tg-emoji emoji-id="' + id + '">' + glyph + '</tg-emoji>' : icon;
   };
   return async (payload, { icons, issue } = {}) => {
-    const plain = () => tg('sendMessage', issue ? { ...payload, ...newsView(issue) } : payload);
+    const method = payload.message_id ? 'editMessageText' : 'sendMessage';
+    const plain = () => tg(method, issue ? { ...payload, ...newsView(issue) } : payload);
     if (!pack) return plain();
     const body = { ...payload };
     if (issue) Object.assign(body, newsView(issue, html));
@@ -77,7 +79,7 @@ export function messenger(tg, pack) {
     )
       return tg('sendMessage', body);
     try {
-      return await tg('sendMessage', body);
+      return await tg(method, body);
     } catch (error) {
       // Only retry a rejected payload, never an ambiguous network failure.
       if (error.status !== 400) throw error;

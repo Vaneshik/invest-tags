@@ -154,37 +154,28 @@ export async function marketRound(now, used, read = download, pick = randomInt) 
       chart,
       check: end + (stock ? 16 * MIN : 10000),
       expires: end + (stock ? 40 : 15) * MIN,
-      note:
-        venue[market] +
-        ' · график до ' +
-        clock(chart.end) +
-        '. Играем с ' +
-        from +
-        ' до ' +
-        to +
-        ' МСК от цены на старте.',
+      note: venue[market] + ' · ' + from + '–' + to + ' МСК',
     };
     if (mode === 'race')
       return {
         ...base,
-        question: 'Кто за 30 минут обгонит остальных в процентах?',
+        question: 'Кто выиграет гонку за 30 минут?',
         options: symbols.map(x => names[x]),
-        note: base.note + ' Если все упадут, победит тот, кто потеряет меньше.',
+        note: base.note + ' · по изменению в %',
       };
     if (mode === 'touch')
       return {
         ...base,
         bps,
-        question: asset + ' за 30 минут. Какой уровень возьмём первым?',
+        question: asset + ' · Какой уровень возьмём первым?',
         options: ['−' + limit, 'Ни один', '+' + limit],
-        note: base.note + ' Проверяем закрытие каждой минуты, включая касание.',
+        note: base.note + ' · по закрытию свечи 1 мин',
       };
     return {
       ...base,
       bps,
-      question: asset + ' через полчаса. Куда поедем?',
-      options: ['Вниз · ниже −' + limit, 'Боковик · ±' + limit, 'Вверх · выше +' + limit],
-      note: base.note + ' Ровно ±' + limit + ' — боковик.',
+      question: asset + ' через 30 минут?',
+      options: ['Вниз', 'Боковик ±' + limit, 'Вверх'],
     };
   }
 }
@@ -239,7 +230,7 @@ export async function marketResult(q, now, read = download) {
   return {
     win: 1,
     chart,
-    proof: 'Ни одна минута не закрылась за пределами коридора или на границе. Финиш · ' + proof,
+    proof: 'Финиш · ' + proof,
     sources,
   };
 }

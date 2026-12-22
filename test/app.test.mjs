@@ -45,7 +45,10 @@ function fixture(t, emoji) {
       return true;
     }
     if (method === 'answerCallbackQuery') return true;
-    if (method !== 'sendMessage' || (params.chat_id !== id && params.chat_id !== '-123'))
+    if (
+      !['sendMessage', 'editMessageText'].includes(method) ||
+      (params.chat_id !== id && params.chat_id !== '-123')
+    )
       throw new Error('Unexpected public message');
     messages.push(params);
   };
@@ -308,8 +311,10 @@ test('global Telegram command hints and start menu actions are available without
   assert.match(f.last().text, /Только чтение/);
   await f.submit([A]);
   await f.click('home');
-  for (const name of ['income', 'status', 'page:0', 'help'])
-    assert.ok(f.buttons().some(b => b.callback_data === name));
+  assert.deepEqual(
+    f.buttons().map(b => b.callback_data),
+    ['status', 'income', 'page:0', 'g:card']
+  );
   await f.click('status');
   assert.match(f.last().text, /М\+10.0%/);
   const entries = Array.from({ length: 13 }, (_, i) => ({
@@ -532,7 +537,10 @@ test('custom emoji in group profit only reflect the two visible percentages', as
   });
   const reply = f.last();
   assert.equal(reply.text, '📈 30 дней — +10.00%\n📈 365 дней — +10.00%');
-  assert.deepEqual(reply.entities.map(e => e.custom_emoji_id), ['123', '123']);
+  assert.deepEqual(
+    reply.entities.map(e => e.custom_emoji_id),
+    ['123', '123']
+  );
   assert.equal(reply.protect_content, true);
   assert.equal(f.member.tag, 'М+10.0% Г+10.0%');
 });
@@ -634,4 +642,35 @@ test('private profit bypasses the timer and preserves the last snapshot on bank 
   await f.command('/profit');
   assert.match(f.last().text, /Не удалось обновить/);
   assert.deepEqual(f.db.get(f.id), old);
+});
+
+test('private navigation edits a protected message and opens actions for the chosen token', async t => {
+  const f = fixture(t);
+  await f.submit([A, B]);
+  const click = (data, protectedMessage = true) =>
+    f.app.callback({
+      id: 'c',
+      from: { id: f.id },
+      message: {
+        chat: { type: 'private', id: f.id },
+        message_id: 97,
+        from: { is_bot: true },
+        has_protected_content: protectedMessage,
+      },
+      data,
+    });
+  for (const key of ['home', 'status', 'income', 'page:0']) {
+    await click(key);
+    assert.equal(f.last().message_id, 97);
+    assert.equal(f.last().protect_content, undefined);
+    assert.ok(f.buttons().length <= 4);
+  }
+  const ref = f.db.get(f.id).connections[1].ref;
+  assert.equal(f.buttons()[1].callback_data, 'token:' + ref);
+  await click('token:' + ref);
+  assert.equal(f.buttons()[0].web_app.url, 'https://example.test/app?slot=' + ref);
+  assert.equal(f.buttons()[1].callback_data, 'remove:' + ref);
+  await click('home', false);
+  assert.equal(f.last().message_id, undefined);
+  assert.ok(f.last().protect_content);
 });

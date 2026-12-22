@@ -50,8 +50,7 @@ function summary(data) {
 }
 
 function tagState(data) {
-  if (data.noTag)
-    return 'У админов и владельца нет тега. Отправьте /profit в группе, чтобы показать свои проценты.';
+  if (data.noTag) return 'Для админов и владельца вместо тега — /profit в группе.';
   if (data.tagPending) return 'Обновление тега отложено. Бот повторит попытку.';
   return data.published ? 'Тег — ' + data.published : 'Тег пока не установлен.';
 }
@@ -80,10 +79,8 @@ export async function confirmConnection(id, data, tell, action = { mode: 'add' }
       '',
       'TWR за 30 дней — ' + result.values[0],
       'TWR за 365 дней — ' + result.values[1],
-      tagState(data),
-      'Обновление каждые 15 минут. Пересчитать сейчас — /profit.'
+      tagState(data)
     );
-  lines.push('', '/tokens — управление доступом', '/income — купоны и дивиденды', '/status — доходность');
   try {
     await tell(id, lines.join('\n'));
     return { ...result, added, notified: true };
@@ -146,12 +143,7 @@ export function statusText(data) {
     '',
     values.join('\n\n'),
     '',
-    'Пополнения и выводы исключены. Результат включает изменение цены открытых позиций.',
     tagState(data),
-    'Обновление каждые 15 минут. Пересчитать сейчас — /profit.',
-    '',
-    '/income — купоны и дивиденды',
-    '/tokens — управление доступом',
   ].join('\n');
 }
 
@@ -165,6 +157,7 @@ export function tokenMenu(data, page = 0) {
     ? ['Подключённые токены', ...summary(data)]
     : ['Пока нет подключённых токенов. Добавьте первый в мини-приложении.'];
   const keyboard = [];
+  const choose = [];
   for (const c of entries.slice(current * pageSize, (current + 1) * pageSize)) {
     const name = '№' + c.number;
     lines.push(
@@ -177,17 +170,17 @@ export function tokenMenu(data, page = 0) {
           ? 'нет доступа'
           : 'счетов — ' + c.ids.length + (c.unavailable?.length ? ', доступ сокращён' : ''))
     );
-    keyboard.push([
-      button('Заменить ' + name, 'replace:' + c.ref),
-      button('Убрать ' + name, 'remove:' + c.ref),
-    ]);
+    if (entries.length === 1)
+      keyboard.push([button('Заменить', 'replace:' + c.ref), button('Убрать', 'remove:' + c.ref)]);
+    else choose.push(button(name, 'token:' + c.ref));
   }
+  if (choose.length) keyboard.push(choose);
   const nav = [];
   if (current > 0) nav.push(button('← Назад', 'page:' + (current - 1)));
   if (current + 1 < pages) nav.push(button('Дальше →', 'page:' + (current + 1)));
   if (nav.length) keyboard.push(nav);
-  keyboard.push([button('＋ Добавить токены', 'add')]);
-  lines.push('', 'Не присылайте токены в чат. /disconnect удаляет все подключения.');
+  keyboard.push([button('Добавить', 'add')]);
+  lines.push('', 'Не отправляй токены в чат. Удалить все — /disconnect.');
   return { text: lines.join('\n'), keyboard };
 }
 
@@ -222,9 +215,6 @@ export function incomeText(periods) {
       lines.push(label + ' — ' + (amounts.join(', ') || 'нет выплат'));
     }
   }
-  lines.push(
-    '',
-    'По исполненным операциям банка. Отдельные налоговые списания здесь не вычитаются. Выплаты уже учитываются в доходности.'
-  );
+  lines.push('', 'Выплаты входят в доходность. Отдельные списания налогов здесь не вычтены.');
   return lines.join('\n');
 }

@@ -3,27 +3,27 @@ import { miniURL } from '../web/mini.mjs';
 
 export const commands = [
   ['start', 'Главное меню'],
-  ['connect', 'Подключить счета или добавить токены'],
-  ['profit', 'Обновить доходность и тег сейчас'],
-  ['status', 'Прибыль, TWR, Modified Dietz и сумма дневных'],
+  ['connect', 'Подключить счета'],
+  ['profit', 'Обновить доходность'],
+  ['status', 'Доходность и прибыль'],
   ['income', 'Купоны и дивиденды'],
-  ['badges', 'Зачётка и личные ачивки'],
-  ['tokens', 'Заменить или убрать токен'],
-  ['help', 'Как подключиться и как считается тег'],
+  ['badges', 'Зачётка'],
+  ['tokens', 'Управление токенами'],
+  ['help', 'Помощь'],
   ['disconnect', 'Отключить все счета и удалить историю'],
 ].map(([command, description]) => ({ command, description }));
 
 export async function registerMenu(tg, origin, chatId, withNews = false) {
-  const extra = withNews ? [{ command: 'news', description: '🦆 Чё по рынку за сутки?' }] : [];
+  const extra = withNews ? [{ command: 'news', description: '🦆 Новости за сутки' }] : [];
   const scope = { type: 'all_private_chats' };
   await tg('setMyCommands', { scope, commands: [...commands, ...extra] });
   if (chatId)
     await tg('setMyCommands', {
       scope: { type: 'chat', chat_id: chatId },
       commands: [
-        { command: 'profit', description: 'Обновить и показать мой TWR за 30 и 365 дней' },
-        { command: 'quiz', description: '🔮 Сделать прогноз на рынок' },
-        { command: 'top', description: '🏆 Рейтинг прогнозов' },
+        { command: 'profit', description: 'Моя доходность за 30 и 365 дней' },
+        { command: 'quiz', description: '🔮 Прогноз' },
+        { command: 'top', description: '🏆 Рейтинг' },
         ...extra,
       ],
     });
@@ -39,69 +39,49 @@ export async function registerMenu(tg, origin, chatId, withNews = false) {
 }
 
 export const button = (text, callback_data) => ({ text, callback_data });
-export const homeRow = [button('Главное меню', 'home')];
-export const reports = [button('Моя доходность', 'status'), button('Выплаты', 'income')];
-export const manage = [button('Мои токены', 'page:0'), button('Добавить токен', 'add')];
+export const homeRow = [button('Меню', 'home')];
+export const reports = [button('Доходность', 'status'), button('Выплаты', 'income')];
 export const guide = [button('Где взять токен?', 'guide')];
 export const back = [homeRow];
-const achievements = [button('Моя зачётка', 'g:card')];
+const achievements = button('Зачётка', 'g:card');
 
 export function home(data) {
   if (!data || data.removing)
     return {
       icon: '🦆',
-      text: [
-        'Invest Tags',
-        '',
-        'Покажу доходность (TWR) рядом с вашим именем в группе. Например, М+2.4% Г+12.7%.',
-        'М — последние 30 дней, Г — последние 365 дней. Для админов и владельца вместо тега есть /profit в группе.',
-        '',
-        'Создайте токен Т‑Инвестиций только для чтения. Можно использовать отдельный токен для каждого счёта.',
-        'Вставляйте токены только в мини-приложение. Не отправляйте их в чат.',
-      ].join('\n'),
-      keyboard: [
-        [button('Подключить счета', 'add')],
-        guide,
-        achievements,
-        [button('Как это работает?', 'help')],
-      ],
+      text: 'VT GAMBLING\nПрогнозы в группе — /quiz. Для тега с доходностью подключи Т‑Инвестиции.\n\nТокен только для чтения. Не отправляй его в чат.',
+      keyboard: [[button('Подключить счета', 'add')], [achievements, button('Помощь', 'help')]],
     };
   const n = counts(data);
   const state = data.paused
-    ? 'Часть счетов недоступна. Проверьте подключения в разделе «Мои токены».'
+    ? 'Часть счетов недоступна. Проверь токены.'
     : data.noTag
-      ? 'Показать группе свои проценты — /profit в группе.'
+      ? 'Показать доходность в группе — /profit'
       : data.tagPending
-        ? 'Повторю обновление тега при следующей проверке.'
-        : data.published
-          ? 'Ваш тег — ' + data.published
-          : 'Тег пока не установлен. Подробнее в разделе «Моя доходность».';
+        ? 'Обновление тега отложено'
+        : data.published || 'Тег пока не установлен';
   return {
     icon: '🦆',
-    text: [
-      'Invest Tags',
-      state,
-      'Счетов — ' + n.count + ' · Активных токенов — ' + n.tokenCount,
-      'Обновление каждые 15 минут или по /profit. В группе видны только проценты.',
-    ].join('\n\n'),
-    keyboard: [reports, manage, achievements, [button('Помощь', 'help')]],
+    text: [state, 'Счетов — ' + n.count + ' · токенов — ' + n.tokenCount].join('\n'),
+    keyboard: [reports, [button('Токены', 'page:0'), achievements]],
   };
 }
 
 export const guides = {
   help: {
     text: [
-      'Как пользоваться ботом',
+      'В группе',
+      '/quiz — прогноз · /top — рейтинг',
+      '/profit — показать свои проценты',
       '',
-      '1. Нажмите «Подключить» или откройте /connect и введите токены в мини-приложении.',
-      '2. В /status проверьте, сколько счетов подключено и какой тег видит группа.',
-      '3. В /tokens можно добавить, заменить или убрать отдельный токен.',
-      '4. В группе /quiz открывает прогноз на рынок, /top показывает очки. В личке /badges — твоя зачётка. Играть можно без счёта.',
-      '',
-      'Форма действует 10 минут. Если время вышло, закройте и откройте её снова.',
-      'В группе /profit обновит и покажет ваш TWR, даже если вы администратор или владелец. Суммы в рублях видны только в личке по /status.',
+      'В личке',
+      '/badges — зачётка и правила игры',
+      '/status — доходность и прибыль',
+      '/income — купоны и дивиденды',
+      '/tokens — добавить или заменить токен',
+      '/disconnect — удалить счета и историю',
     ].join('\n'),
-    keyboard: [guide, [button('Как считаем', 'method'), button('Данные и доступ', 'privacy')], homeRow],
+    keyboard: [guide, [button('Расчёт', 'method'), button('Доступ', 'privacy'), ...homeRow]],
   },
   guide: {
     text: [
@@ -115,7 +95,7 @@ export const guides = {
     ].join('\n'),
     keyboard: [
       [{ text: 'Инструкция Т‑Банка ↗', url: 'https://developer.tbank.ru/invest/intro/intro/token' }],
-      [button('Перейти к подключению', 'add')],
+      [button('Подключить', 'add')],
       homeRow,
     ],
   },
@@ -130,7 +110,7 @@ export const guides = {
       'Если нет снимка, восстанавливаем портфель по операциям и ценам закрытия. Прочерк — недостаточно данных для периода.',
       'В /income показаны суммы выплат без вычета налогов, списанных отдельной операцией.',
     ].join('\n'),
-    keyboard: [reports, homeRow],
+    keyboard: [[reports[0], ...homeRow]],
   },
   privacy: {
     text: [
@@ -141,6 +121,6 @@ export const guides = {
       '',
       'Чтобы удалить один токен, откройте /tokens. Для удаления всех подключений и истории используйте /disconnect. Затем отзовите токены в банке.',
     ].join('\n'),
-    keyboard: [[button('Мои токены', 'page:0')], homeRow],
+    keyboard: [[button('Токены', 'page:0'), ...homeRow]],
   },
 };

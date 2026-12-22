@@ -10,7 +10,7 @@ import {
   payoutReport,
   afterRemoval,
 } from '../portfolio/connections.mjs';
-import { home, guides, guide, button, homeRow, reports, manage, back } from './menu.mjs';
+import { home, guides, guide, button, homeRow, reports, back } from './menu.mjs';
 import { newRef } from '../storage/vault.mjs';
 import { miniButtons } from '../web/mini.mjs';
 
@@ -42,19 +42,19 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username,
       if (active.get(id) === operation) active.delete(id);
     });
   }
-  const tell = (id, text, keyboard, icon) =>
+  const tell = (id, text, keyboard, icon, messageId) =>
     send(
       {
         chat_id: id,
         text,
-        protect_content: true,
+        ...(messageId ? { message_id: messageId } : { protect_content: true }),
         link_preview_options: { is_disabled: true },
         ...(keyboard ? { reply_markup: { inline_keyboard: miniButtons(origin, keyboard) } } : {}),
       },
       { icons: icon ? [icon] : undefined }
     );
   const member = id => tg('getChatMember', { chat_id: chatId, user_id: id });
-  const display = (id, { text, keyboard, icon }) => tell(id, text, keyboard, icon);
+  const display = (id, { text, keyboard, icon }, messageId) => tell(id, text, keyboard, icon, messageId);
   const setTag = (id, value) => tg('setChatMemberTag', { chat_id: chatId, user_id: id, tag: value });
   const pendingRemoval = id => db.get(id)?.removing;
   const refresh = (id, data) =>
@@ -104,14 +104,20 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username,
     db.drop(id);
   }
 
-  async function disconnect(id) {
+  async function disconnect(id, messageId) {
     try {
       await remove(id);
     } catch {
       if (!pendingRemoval(id)) throw new Error('Removal failed');
       return tell(id, 'Данные удалены. Очистка тега повторится позже. Отзовите токены в Т‑Банке.');
     }
-    return tell(id, 'Все подключения и история удалены. Отзовите токены в Т‑Банке.', back);
+    return tell(
+      id,
+      'Все подключения и история удалены. Отзовите токены в Т‑Банке.',
+      back,
+      undefined,
+      messageId
+    );
   }
 
   function connect(id, tokens, action) {
@@ -136,13 +142,7 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username,
         console.warn('Повторю установку тега при следующей проверке.');
       }
       const added = data.connections.filter(c => edit.fresh.has(c.ref)).map(c => c.number);
-      return confirmConnection(
-        id,
-        data,
-        (to, text) => tell(to, text, [reports, manage, homeRow]),
-        action,
-        added
-      );
+      return confirmConnection(id, data, (to, text) => tell(to, text, [reports, homeRow]), action, added);
     });
   }
 
@@ -174,15 +174,10 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username,
     if (old?.removing) return tell(id, 'Идёт удаление. Повторите позже.');
     if (!eligible(await member(id))) return tell(id, 'Сначала вступите в подключённую группу.');
     const text = entry ? 'Заменить токен №' + entry.number : old ? 'Добавить токены' : 'Подключить счета';
-    return tell(
-      id,
-      [
-        text,
-        'Откройте мини-приложение и вставьте токены с правом «Только чтение». Не отправляйте их в чат.',
-        'У участников обновится тег. Админы и владелец могут показать свои проценты командой /profit в группе.',
-      ].join('\n\n'),
-      [[button(text, entry ? 'replace:' + entry.ref : 'add')], guide, homeRow]
-    );
+    return tell(id, 'Нужен токен Т‑Инвестиций с правом «Только чтение». Не отправляй его в чат.', [
+      [button(text, entry ? 'replace:' + entry.ref : 'add')],
+      [...guide, ...homeRow],
+    ]);
   }
 
   // An expired credential does not invalidate other connections. If a
@@ -253,7 +248,7 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username,
     });
   }
 
-  async function report(id, data) {
+  async function report(id, data, messageId) {
     const m = await member(id);
     if (left(m)) {
       forget(id);
@@ -278,17 +273,17 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username,
           ? 'Нет доступа ко всем счетам. Проверьте /tokens.'
           : 'Не удалось получить все выплаты. Попробуйте /income позже.';
     }
-    return tell(id, text, [[button('Моя доходность', 'status')], homeRow], '💰');
+    return tell(id, text, [[reports[0], ...homeRow]], '💰', messageId);
   }
 
-  async function menu(id, page = 0) {
+  async function menu(id, page = 0, messageId) {
     const { text, keyboard } = tokenMenu(db.get(id), page);
-    return tell(id, text, [...keyboard, homeRow]);
+    return tell(id, text, [...keyboard.slice(0, -1), [...keyboard.at(-1), ...homeRow]], undefined, messageId);
   }
 
-  async function navigate(id, command) {
+  async function navigate(id, command, messageId) {
     const data = db.get(id);
-    if (Object.hasOwn(guides, command)) return display(id, guides[command]);
+    if (Object.hasOwn(guides, command)) return display(id, guides[command], messageId);
     if (command === 'connect' || command === 'add') return issue(id);
     if (command === 'tokens') return menu(id);
     if (command === 'disconnect') {
@@ -302,8 +297,8 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username,
         [button('Удалить всё', 'confirm:' + ref), button('Отмена', 'home')],
       ]);
     }
-    if (!data || data.removing) return display(id, home());
-    if (command === 'income') return report(id, data);
+    if (!data || data.removing) return display(id, home(), messageId);
+    if (command === 'income') return report(id, data, messageId);
     if (command === 'status' || command === 'profit') {
       const result = command === 'profit' ? await forceProfit(id, data) : { data };
       if (result.denied) return tell(id, 'Для обновления нужно быть участником группы.');
@@ -311,11 +306,12 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username,
       return tell(
         id,
         statusText(result.data),
-        [[button('Выплаты', 'income'), button('Как считаем', 'method')], manage, homeRow],
-        '💎'
+        [[reports[1], button('Расчёт', 'method'), ...homeRow]],
+        '💎',
+        messageId
       );
     }
-    return display(id, home(data));
+    return display(id, home(data), messageId);
   }
 
   function isNews(msg) {
@@ -417,33 +413,51 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username,
     if (!id || q.from.is_bot || q.message?.chat?.type !== 'private' || q.message.chat.id !== id) return;
     await tg('answerCallbackQuery', { callback_query_id: q.id }).catch(() => {});
     return lock(id, async () => {
+      // Only edit protected private messages. Old unprotected buttons get a new protected reply.
+      const messageId =
+        q.message.has_protected_content && q.message.from?.is_bot && !q.message.forward_origin
+          ? q.message.message_id
+          : undefined;
       const [op, ref] = String(q.data).split(':');
       const confirmation = confirmations.get(id);
       confirmations.delete(id);
       if (['add', 'home', 'status', 'income', 'guide', 'help', 'method', 'privacy'].includes(op))
-        return navigate(id, op);
-      if (op === 'page' && /^\d+$/.test(ref)) return menu(id, Number(ref));
+        return navigate(id, op, messageId);
+      if (op === 'page' && /^\d+$/.test(ref)) return menu(id, Number(ref), messageId);
       if (
         op === 'confirm' &&
         confirmation?.all &&
         confirmation.ref === ref &&
         confirmation.until > Date.now()
       )
-        return disconnect(id);
+        return disconnect(id, messageId);
       const data = db.get(id);
       const slot = op === 'confirm' && confirmation?.nonce === ref ? confirmation.ref : ref;
       const entry = data?.connections?.find(c => c.ref === slot);
       if (!entry) return tell(id, 'Список изменился. Откройте /tokens ещё раз.');
+      if (op === 'token') {
+        const page = Math.floor(data.connections.indexOf(entry) / 5);
+        return tell(
+          id,
+          'Токен №' + entry.number + (entry.disabled ? ' · нет доступа' : ' · счетов ' + entry.ids.length),
+          [
+            [button('Заменить', 'replace:' + ref), button('Убрать', 'remove:' + ref)],
+            [button('← Токены', 'page:' + page)],
+          ],
+          undefined,
+          messageId
+        );
+      }
       if (op === 'replace') return issue(id, entry);
       if (op === 'remove') {
         const nonce = newRef();
         const { text, keyboard } = removalMenu(entry, data.connections.length === 1, nonce);
         confirmations.set(id, { ref, nonce, until: Date.now() + 120000 });
-        return tell(id, text, keyboard);
+        return tell(id, text, keyboard, undefined, messageId);
       }
       if (op !== 'confirm' || confirmation?.nonce !== ref || confirmation.until <= Date.now())
         return tell(id, 'Подтвердите удаление заново через /tokens.');
-      if (data.connections.length === 1) return disconnect(id);
+      if (data.connections.length === 1) return disconnect(id, messageId);
       links.revoke(id);
       const edit = editConnections(data, db.credentials(id), { mode: 'remove', ref: slot });
       let next = afterRemoval(data, edit);
@@ -459,7 +473,13 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username,
       } catch {
         console.warn('Повторю обновление тега после удаления.');
       }
-      return tell(id, 'Токен №' + entry.number + ' удалён. Отзовите его в Т‑Банке.\n\n' + statusText(next));
+      return tell(
+        id,
+        'Токен №' + entry.number + ' удалён. Отзовите его в Т‑Банке.\n\n' + statusText(next),
+        back,
+        undefined,
+        messageId
+      );
     });
   }
 

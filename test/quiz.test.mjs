@@ -170,6 +170,7 @@ test('one public poll survives reopening, a duplicate update and a delayed final
   assert.equal(f.store.read().players[1], undefined);
   await f.run(command('/quiz', room, 12));
   assert.equal(f.last().reply_parameters.message_id, 81);
+  assert.equal(f.last().reply_markup, undefined);
   assert.equal(f.polls, 1);
   await f.run(vote(2, 1));
   await f.app.check();
@@ -411,11 +412,25 @@ test('chart goes in the poll, then the verified result photo, without player con
   await f.run(vote(1, 0));
   await f.run(closed([1, 0, 0]));
   f.fact.chart = { ...f.chart, result: true };
+  f.fact.proof = 'Сбер +0,12%  ·  Яндекс +0,04%  ·  ВТБ −0,01%';
+  f.fact.sources = ['SBER', 'YDEX', 'VTBR'].map(t => ({ url: 'https://example.com/' + t }));
   f.boot();
   await f.app.check();
   assert.equal(f.calls.at(-1).op, 'sendPhoto');
   assert.match(f.last().get('caption'), /Угадали 1 из 1/);
   assert.equal(f.last().get('photo'), 'attach://chart');
+  const caption = f.last().get('caption');
+  assert.equal(f.last().get('reply_markup'), null);
+  assert.doesNotMatch(caption, /за промах|\/quiz|\/top/i);
+  const links = JSON.parse(f.last().get('caption_entities')).filter(e => e.type === 'text_link');
+  assert.deepEqual(
+    links.map(e => caption.slice(e.offset, e.offset + e.length)),
+    f.fact.proof.split('  ·  ')
+  );
+  assert.deepEqual(
+    links.map(e => e.url),
+    f.fact.sources.map(e => e.url)
+  );
   assert.equal(f.financeCalls, 0);
   f.blockMedia = true;
   await f.run(command('/quiz', room, 20));

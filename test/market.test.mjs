@@ -37,7 +37,8 @@ test('rotation includes a future race, with a full minute between vote cutoff an
     q.options
   );
   assert.ok(poll.close_date * 1000 > q.close && poll.close_date * 1000 < q.start);
-  assert.match(poll.description, /13:06 до 13:36/);
+  assert.match(poll.description, /13:06–13:36/);
+  assert.doesNotMatch(poll.description, /\n|\/top|\/badges|попадание/);
   let queries = 0;
   const read = url => {
     queries++;
@@ -48,7 +49,8 @@ test('rotation includes a future race, with a full minute between vote cutoff an
   assert.equal(queries, 0);
   const fact = await resolveQuestion(JSON.parse(JSON.stringify(q)), q.check, read);
   assert.equal(fact.win, 1);
-  assert.equal(result(q, fact).rows[0].length, 3);
+  assert.equal(result(q, fact).rows, undefined);
+  assert.equal(result(q, fact).sources.length, 3);
   assert.match(fact.proof, /Газпром -1,5000%/);
   assert.equal((await resolveQuestion(q, q.check, () => tape(q.start, true))).void, true);
   assert.equal(await resolveQuestion(q, q.check, () => tape(q.start - minute, true)), undefined);
