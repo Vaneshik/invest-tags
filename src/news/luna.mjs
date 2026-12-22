@@ -1,15 +1,17 @@
 // Both stages accept public news fields only, never raw feeds or Telegram updates.
-export async function ask(items, key, request, name, instructions, schema, maxTokens) {
+export async function ask(items, key, request, name, instructions, schema, maxTokens, texts) {
   const input = items.map(({ source, title, time }, id) => ({
     id,
     source,
     title,
     time: new Date(time).toISOString(),
+    article: texts?.[id]?.article,
+    excerpt: texts?.[id]?.excerpt,
   }));
   const response = await request('https://api.openai.com/v1/responses', {
     method: 'POST',
     redirect: 'error',
-    signal: AbortSignal.timeout(30000),
+    signal: AbortSignal.timeout(texts ? 60000 : 30000),
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
     body: JSON.stringify({
       model: 'gpt-6-luna',

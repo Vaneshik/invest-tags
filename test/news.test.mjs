@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { headlines, shortlist } from '../src/news/market.mjs';
 import { createNews, finalists, render, select, twoStage } from '../src/news/digest.mjs';
 import { scoreBatch } from '../src/news/luna.mjs';
+import { articleReader, extract } from '../src/news/articles.mjs';
 import { createApp } from '../src/telegram/app.mjs';
 import { registerMenu } from '../src/telegram/menu.mjs';
 import { sync } from '../src/news/sync.mjs';
@@ -228,12 +229,13 @@ test('one shared digest, no key needed, persist the limit even on failure and re
     file,
     keyFile,
     dir,
+    readArticles: async () => [{ article: event.why }],
     now: () => time,
     request: async () => {
       calls++;
       if (calls === 1) return grades({ 0: 83 });
       if (calls === 3) throw new Error('offline');
-      return reply([event]);
+      return reply([{ ...event, evidence: 1 }]);
     },
   };
   writeFileSync(file, JSON.stringify(feed(row)));
@@ -252,6 +254,150 @@ test('one shared digest, no key needed, persist the limit even on failure and re
   assert.match(await news(), /дивиденды/);
   assert.match(await createNews(options)(), /дивиденды/);
   assert.equal(calls, 3);
+});
+
+test('only finalists are read, evidence is checked per article and never cached', async t => {
+  const dir = folder(t);
+  const items = ['Альфа', 'Бета', 'Гамма', 'Дельта'].map((name, i) => ({
+    source: 'РБК',
+    title: name + ' сообщила о дивидендах',
+    time: now,
+    url: row.url + i,
+  }));
+  const quote = 'На дивиденды направят 25,8 млн рублей.';
+  let reads = 0;
+  const options = {
+    dir,
+    at: now,
+    key: 'unit',
+    readArticles: async best => {
+      reads++;
+      assert.deepEqual(
+        best.map(x => x.title),
+        items.slice(0, 3).map(x => x.title)
+      );
+      return [
+        { article: 'Текст статьи. ' + quote, extra: 'private' },
+        { excerpt: 'Другой материал о компании.' },
+        {},
+      ];
+    },
+    request: async (_, p) => {
+      const body = JSON.parse(p.body);
+      const input = JSON.parse(body.input);
+      if (body.text.format.name === 'market_scores') {
+        assert.ok(input.every(i => !i.article && !i.excerpt));
+        return grades({ 0: 90, 1: 85, 2: 80, 3: 20 });
+      }
+      assert.equal(input[0].article, '[1] Текст статьи. [2] ' + quote);
+      assert.equal(input[1].excerpt, '[1] Другой материал о компании.');
+      assert.doesNotMatch(body.input, /private|https:/);
+      return reply([
+        { id: 0, why: 'Общая сумма выплат — 25,8 млн рублей.', evidence: 2 },
+        { id: 1, why: 'Выплатят 25,8 млн рублей.', evidence: 2 },
+        { id: 2, why: 'Сделка закрыта.', evidence: 0 },
+      ]);
+    },
+  };
+  const first = await twoStage(items, options);
+  assert.deepEqual(
+    first.map(x => x.why),
+    ['Общая сумма выплат — 25,8 млн рублей.', '', '']
+  );
+  assert.doesNotMatch(
+    readFileSync(join(dir, 'news-final-v3.json'), 'utf8'),
+    /На дивиденды|Текст статьи|https/
+  );
+  assert.deepEqual(await twoStage(items, { ...options, cachedOnly: true }), first);
+  assert.equal(reads, 1);
+  assert.equal(
+    await twoStage([{ ...items[0], url: row.url + 'changed' }, ...items.slice(1)], {
+      ...options,
+      cachedOnly: true,
+    }),
+    undefined
+  );
+  const second = await twoStage([{ ...items[0], url: row.url + 'changed' }, ...items.slice(1)], {
+    ...options,
+    request: async () => reply([{ id: 0, why: 'Направят 75 млн рублей.', evidence: 2 }]),
+  });
+  assert.equal(second[0].why, '');
+});
+
+test('article reader uses fixed public paths, strips tracking, ignores comments and caches in memory', async () => {
+  const text = 'Собрание одобрило выплату дивидендов. Реестр для участия в собрании эмитента уже закрыт.';
+  const html =
+    '<title>Новости компании</title><div class="topic bluid_123" tid="123"><div class="content">' +
+    '<div>' +
+    text +
+    '</div><script>secret</script><div class="lock-card">footer</div></div></div><p>comment</p>';
+  const urls = [];
+  const read = articleReader(async (url, options) => {
+    urls.push(url);
+    assert.equal(options.redirect, 'error');
+    assert.deepEqual(Object.keys(options.headers), ['User-Agent']);
+    return new Response(html, { headers: { 'content-type': 'text/html' } });
+  });
+  const inputs = [
+    'https://smart-lab.ru/blog/123.php?utm_source=x#y',
+    'http://smart-lab.ru/blog/123.php',
+    'https://smart-lab.ru:444/blog/123.php',
+    'https://user@smart-lab.ru/blog/123.php',
+    'https://127.0.0.1/blog/123.php',
+    'https://evil.smart-lab.ru/blog/123.php',
+    'https://smart-lab.ru/admin',
+    'https://smart-lab.ru.evil.org/blog/123.php',
+  ].map(url => ({ title: 'Новости компании', url }));
+  for (let i = 0; i < 2; i++)
+    assert.deepEqual(await read(inputs), [{ article: text }, ...inputs.slice(1).map(() => ({}))]);
+  assert.deepEqual(urls, ['https://smart-lab.ru/blog/news/123.php']);
+  assert.equal(extract('smart-lab.ru', html, 'Погода завтра'), undefined);
+  assert.equal(
+    extract(
+      'www.bfm.ru',
+      JSON.stringify({ articleBody: text, isAccessibleForFree: false }),
+      'Собрание одобрило'
+    ),
+    undefined
+  );
+});
+
+test('only article paragraphs, not related stories or page furniture, reach the model', () => {
+  const lead =
+    'Новости компании. Годовое собрание акционеров обсудит дивиденды по результатам отчётного года.';
+  const examples = {
+    'www.kommersant.ru': '<div class="doc-text-block__paragraph">' + lead + '</div>',
+    'www.rbc.ru': '<meta itemProp="articleBody" content="' + lead + '"/>',
+    'www.vedomosti.ru': '<script>' + JSON.stringify({ articleBody: lead }) + '</script>',
+    'frankmedia.ru': '<div class="block block-core-paragraph svelte-1"><p>' + lead + '</p></div>',
+    '1prime.ru': '<div itemprop="articleBody">' + lead + '</div>',
+    'www.interfax.ru': '<article itemprop="articleBody"><h1>Title</h1><p>' + lead + '</p></article>',
+    'www.banki.ru': '<div itemProp="articleBody"><p data-styled="true">' + lead + '</p><p>advert</p></div>',
+  };
+  for (const [host, page] of Object.entries(examples))
+    assert.equal(extract(host, '<nav>menu</nav>' + page + '<p>more</p>', 'Новости компании'), lead, host);
+});
+
+test('an unreachable publisher cannot suppress another story, and oversized text is marked', async () => {
+  const read = articleReader(async url => {
+    if (url.includes('kommersant')) throw new Error('offline');
+    if (url.includes('vedomosti'))
+      return new Response('x'.repeat(2000001), { headers: { 'content-type': 'text/html' } });
+    return new Response(
+      '<script>' + JSON.stringify({ articleBody: 'Новости компании. '.repeat(2000) }) + '</script>',
+      { headers: { 'content-type': 'text/html' } }
+    );
+  });
+  const [a, b, c] = await read(
+    [
+      'www.kommersant.ru/doc/123',
+      'www.bfm.ru/news/123',
+      'www.vedomosti.ru/finance/news/2026/12/22/123-test',
+    ].map(host => ({ title: 'Новости компании', url: 'https://' + host }))
+  );
+  assert.deepEqual(a, {});
+  assert.equal(b.excerpt.length, 24000);
+  assert.deepEqual(c, {});
 });
 
 test('private relay only accepts fresh bounded snapshots and preserves the previous file on failure', async t => {
