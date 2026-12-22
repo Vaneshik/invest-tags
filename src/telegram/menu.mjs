@@ -12,13 +12,17 @@ export const commands = [
   ['disconnect', 'Отключить все счета и удалить историю'],
 ].map(([command, description]) => ({ command, description }));
 
-export async function registerMenu(tg, origin, chatId) {
+export async function registerMenu(tg, origin, chatId, withNews = false) {
+  const extra = withNews ? [{ command: 'news', description: 'Главное на рынке РФ за 12 часов' }] : [];
   const scope = { type: 'all_private_chats' };
-  await tg('setMyCommands', { scope, commands });
+  await tg('setMyCommands', { scope, commands: [...commands, ...extra] });
   if (chatId)
     await tg('setMyCommands', {
       scope: { type: 'chat', chat_id: chatId },
-      commands: [{ command: 'profit', description: 'Обновить и показать мой TWR за 30 и 365 дней' }],
+      commands: [
+        { command: 'profit', description: 'Обновить и показать мой TWR за 30 и 365 дней' },
+        ...extra,
+      ],
     });
   try {
     await tg('setChatMenuButton', {

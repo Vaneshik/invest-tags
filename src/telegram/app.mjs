@@ -27,7 +27,7 @@ function reportable(data) {
   );
 }
 
-export function createApp({ db, links, origin, chatId, tg, makeClient, username }) {
+export function createApp({ db, links, origin, chatId, tg, makeClient, username, news }) {
   const active = new Map();
   const confirmations = new Map();
 
@@ -311,9 +311,46 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username 
     return display(id, home(data));
   }
 
+  function isNews(msg) {
+    const text = msg.text?.trim().toLowerCase();
+    return news && (text === '/news' || (username && text === '/news@' + username.toLowerCase()));
+  }
+
+  async function marketNews(msg) {
+    if (msg.chat.type === 'private' && !eligible(await member(msg.from.id)))
+      return tell(msg.from.id, 'Сводка доступна участникам подключённой группы.');
+    let text;
+    try {
+      text = await news();
+    } catch {
+      text = 'Лента рынка сейчас недоступна. Попробуйте /news позже.';
+    }
+    return tg('sendMessage', {
+      chat_id: msg.chat.type === 'private' ? msg.chat.id : chatId,
+      text,
+      parse_mode: 'HTML',
+      link_preview_options: { is_disabled: true },
+      ...(msg.message_id ? { reply_parameters: { message_id: msg.message_id } } : {}),
+      ...(msg.is_topic_message ? { message_thread_id: msg.message_thread_id } : {}),
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: 'Сигналы РЦБ', url: 'https://t.me/cbrstocks' },
+            { text: 'РБК Инвестиции', url: 'https://t.me/invdaily' },
+          ],
+          [
+            { text: 'MarketTwits', url: 'https://t.me/markettwits' },
+            { text: 'Финам · сигналы', url: 'https://t.me/finamalert' },
+          ],
+        ],
+      },
+    });
+  }
+
   async function groupMessage(msg) {
     if (String(msg.chat.id) !== chatId || !['group', 'supergroup'].includes(msg.chat.type)) return;
     if (!msg.from?.id || msg.from.is_bot || msg.sender_chat || msg.forward_origin || msg.via_bot) return;
+    if (isNews(msg)) return marketNews(msg);
     const command = msg.text?.trim().toLowerCase();
     if (command !== '/profit' && !(username && command === '/profit@' + username.toLowerCase())) return;
     const id = msg.from.id;
@@ -354,6 +391,7 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username 
     )
       return;
     const id = msg.chat.id;
+    if (isNews(msg)) return marketNews(msg);
     const command = msg.text?.match(/^\/([a-z]+)(?:@[\w]+)?(?:\s|$)/)?.[1];
     return lock(id, async () => {
       confirmations.delete(id);

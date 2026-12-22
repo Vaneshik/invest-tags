@@ -1,0 +1,31 @@
+services:
+  bot:
+    environment:
+      NEWS_FILE: /news/market.json
+    volumes:
+      - headlines:/news:ro
+  news:
+    image: ${COMPOSE_PROJECT_NAME:-invest-tags}-bot
+    pull_policy: never
+    entrypoint: ["node", "--disable-sigusr1", "--disable-proto=throw", "src/news/sync.mjs"]
+    environment:
+      NEWS_PEER: ${NEWS_PEER:?Set private IPv4 of Potok in .env}
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    init: true
+    mem_limit: 128m
+    pids_limit: 48
+    volumes:
+      - headlines:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "process.exit(Date.now()-require('node:fs').statSync('/data/market.json').mtimeMs<900000 ? 0 : 1)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      start_interval: 3s
+      retries: 2
+volumes:
+  headlines:

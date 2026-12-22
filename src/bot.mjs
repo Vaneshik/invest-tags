@@ -2,6 +2,7 @@ import { readFileSync, chmodSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { needsUpdate } from './portfolio/returns.mjs';
+import { createNews } from './news/digest.mjs';
 import { createApp, left } from './telegram/app.mjs';
 import { registerMenu } from './telegram/menu.mjs';
 import { vault, readKey } from './storage/vault.mjs';
@@ -60,6 +61,7 @@ async function main() {
   const me = await tg('getMe');
   const binding = setup({ dir, me, tg });
   const pending = links();
+  const news = process.env.NEWS_FILE ? createNews({ file: process.env.NEWS_FILE, dir }) : undefined;
   let app,
     job,
     offset = 0,
@@ -73,7 +75,7 @@ async function main() {
     } finally {
       key.fill(0);
     }
-    app = createApp({ db, links: pending, origin, chatId: binding.group, username: me.username, tg });
+    app = createApp({ db, links: pending, origin, chatId: binding.group, username: me.username, tg, news });
     job = schedule(app);
     console.log('Invest Tags запущен.');
   }
@@ -97,7 +99,8 @@ async function main() {
       if (u.callback_query && app) await app.callback(u.callback_query);
       if (u.message) {
         if (app && u.message.chat.type === 'private') await app.privateMessage(u.message);
-        else if (app && /^\/profit(?:@|\s|$)/i.test(u.message.text ?? '')) await app.groupMessage(u.message);
+        else if (app && /^\/(?:profit|news)(?:@|\s|$)/i.test(u.message.text ?? ''))
+          await app.groupMessage(u.message);
         else await binding.handle(u.message);
       }
     } catch {
@@ -108,7 +111,7 @@ async function main() {
   while (!stopping.signal.aborted) {
     if (Date.now() >= nextMenuAttempt) {
       try {
-        await registerMenu(tg, origin, binding.group);
+        await registerMenu(tg, origin, binding.group, !!news);
         nextMenuAttempt = Infinity;
       } catch {
         console.warn('Меню команд временно недоступно. Повтор через 5 минут.');
