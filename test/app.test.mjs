@@ -752,6 +752,60 @@ test('profit forces one refresh across group and DM, expires and invalidates on 
   assert.equal(f.db.get(f.id), undefined);
 });
 
+test('financial badges are opt-in, refreshed with the portfolio and never published by profit', async t => {
+  const f = fixture(t);
+  const group = text =>
+    f.app.groupMessage({
+      text,
+      chat: { type: 'supergroup', id: -123 },
+      from: { id: f.id, first_name: 'Аня' },
+      message_id: 7,
+    });
+  await f.submit([AB]);
+  const first = await f.app.accountAwards(f.id);
+  assert.ok(first.earned.includes('stipend'));
+  await group('/info');
+  assert.doesNotMatch(f.last().text, /Стипендия|Купонщик/);
+  assert.equal(await f.app.setInfoBadges(f.id, first), true);
+  assert.equal(f.app.awardCurrent(f.id, first.revision), false);
+  const reads = f.reads.length;
+  await group('/info');
+  assert.match(f.last().text, /Купонщик\nСтипендия/);
+  assert.doesNotMatch(f.last().text, /₽|токен|счет|unit-only|За 30 дней пришли/i);
+  assert.equal(f.reads.length, reads);
+  await group('/profit');
+  assert.doesNotMatch(f.last().text, /Стипендия|Купонщик/);
+  assert.ok((await f.app.accountAwards(f.id)).shared);
+  await f.due();
+  await group('/info');
+  assert.match(f.last().text, /Стипендия/);
+  const profile = f.db.get(f.id);
+  profile.history.at(-1).time -= 2 * DAY;
+  f.db.put(f.id, profile);
+  await group('/info');
+  assert.doesNotMatch(f.last().text, /Стипендия|Купонщик/);
+  assert.deepEqual(await f.app.accountAwards(f.id), { unavailable: true, shared: true });
+  f.offline.add(AB);
+  assert.equal(await f.app.setInfoBadges(f.id, null), true);
+  assert.equal(f.db.get(f.id).infoBadges, undefined);
+  f.offline.clear();
+  await f.due();
+  await group('/info');
+  assert.doesNotMatch(f.last().text, /Стипендия|Купонщик/);
+});
+
+test('a different token invalidates consent and any pending preview', async t => {
+  const f = fixture(t);
+  await f.submit([AB]);
+  const first = await f.app.accountAwards(f.id);
+  await f.app.setInfoBadges(f.id, first);
+  await f.submit([A], f.db.get(f.id).connections[0].ref);
+  assert.equal(f.db.get(f.id).infoBadges, undefined);
+  assert.equal(await f.app.setInfoBadges(f.id, first), false);
+  await f.app.leave(f.id);
+  assert.equal(await f.app.setInfoBadges(f.id, first), false);
+});
+
 test('private navigation edits a protected message and opens actions for the chosen token', async t => {
   const f = fixture(t);
   await f.submit([A, B]);

@@ -104,7 +104,11 @@ async function main() {
         tg,
         emoji,
         questions: questions(),
-        finance: { accountAwards: app.accountAwards, awardCurrent: app.awardCurrent },
+        finance: {
+          accountAwards: app.accountAwards,
+          awardCurrent: app.awardCurrent,
+          setInfoBadges: app.setInfoBadges,
+        },
       });
       console.log('Квизы и зачётка подключены.');
     } catch {

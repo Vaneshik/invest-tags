@@ -1,5 +1,5 @@
 import { messenger } from './emoji.mjs';
-import { accountAwards } from '../portfolio/badges.mjs';
+import { accountAwards, accountBadges } from '../portfolio/badges.mjs';
 import { tag, needsUpdate } from '../portfolio/returns.mjs';
 import { confirmConnection, statusText, incomeText, removalMenu, tokenMenu } from './messages.mjs';
 import {
@@ -38,6 +38,20 @@ function publicReturns(data) {
     const icon = !Number.isFinite(v) ? null : Number(v.toFixed(2)) === 0 ? '➡️' : v > 0 ? '📈' : '📉';
     return [icon, days + ' дней — ' + value];
   });
+}
+
+function awardRevision(data) {
+  return [data.version, data.history.at(-1).time, data.infoBadges?.enabled === true].join('/');
+}
+
+async function financialAwards(data, resolved) {
+  const stats = {};
+  try {
+    const periods = await payoutReport(resolved, stats);
+    return { earned: accountAwards(data, periods, stats) };
+  } catch {
+    return { earned: accountAwards(data), partial: true };
+  }
 }
 
 export function createApp({
@@ -207,6 +221,11 @@ export function createApp({
   async function saveCheck(id, old, resolved, manual = false) {
     const data = await calculate(old, resolved);
     data.version = old.version ?? 0;
+    // Keep consent with the encrypted portfolio. /info only reads the last verified badge keys.
+    if (old.infoBadges?.enabled === true && JSON.stringify(old.ids) === JSON.stringify(data.ids)) {
+      const current = reportable(data) ? await financialAwards(data, resolved) : { earned: [] };
+      data.infoBadges = { enabled: true, ...current };
+    }
     data.checked = Date.now();
     if (manual) data.manualAt = data.checked;
     const changed = old.connections.some((c, i) => !c.disabled && data.connections[i].disabled);
@@ -390,6 +409,15 @@ export function createApp({
         const game = gameProfile(id);
         if (lines.length && game.length) lines.push([null, '']);
         lines.push(...game);
+        if (reportable(data) && data.infoBadges?.enabled === true) {
+          const awards = Object.entries(accountBadges)
+            .filter(([key]) => data.infoBadges.earned.includes(key))
+            .map(([, [icon, title]]) => [icon, title]);
+          if (awards.length) {
+            if (lines.length) lines.push([null, '']);
+            lines.push(...awards);
+          }
+        }
         if (lines.length) lines.unshift(['🦆', shortName(msg.from)]);
         else lines.push([null, 'Пока нет публичных результатов. Первый прогноз — /quiz.']);
       } else if (!lines.length) {
@@ -521,22 +549,37 @@ export function createApp({
       lock(id, async () => {
         const data = db.get(id);
         if (!data || data.removing) return null;
-        if (!reportable(data)) return { unavailable: true };
-        const revision = String(data.version) + '/' + data.history.at(-1).time;
-        const stats = {};
+        const shared = data.infoBadges?.enabled === true;
+        if (!reportable(data)) return { unavailable: true, shared };
+        const revision = awardRevision(data);
+        if (shared)
+          return { revision, shared, earned: data.infoBadges.earned, partial: data.infoBadges.partial };
         try {
           const resolved = await refresh(id, data);
           if (JSON.stringify(resolved.ids) !== JSON.stringify(data.ids)) return { unavailable: true };
-          const periods = await payoutReport(resolved, stats);
-          return { revision, earned: accountAwards(data, periods, stats) };
+          return { revision, ...(await financialAwards(data, resolved)) };
         } catch {
           return { revision, earned: accountAwards(data), partial: true };
         }
       }),
     awardCurrent(id, revision) {
       const data = db.get(id);
-      return reportable(data) && revision === String(data.version) + '/' + data.history.at(-1).time;
+      return reportable(data) && revision === awardRevision(data);
     },
+    setInfoBadges: (id, preview) =>
+      lock(id, () => {
+        const data = db.get(id);
+        if (!data || data.removing) return false;
+        if (preview === null) delete data.infoBadges;
+        else {
+          if (!reportable(data) || preview.revision !== awardRevision(data) || data.infoBadges?.enabled)
+            return false;
+          const earned = Object.keys(accountBadges).filter(key => preview.earned.includes(key));
+          data.infoBadges = { enabled: true, earned, partial: !!preview.partial };
+        }
+        db.put(id, data);
+        return true;
+      }),
     update,
     groupMessage,
     privateMessage,

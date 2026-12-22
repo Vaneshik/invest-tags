@@ -95,7 +95,13 @@ function fixture(t) {
       finance: {
         accountAwards: async () => {
           f.financeCalls++;
-          return { revision: 42, earned: ['green', 'coupon'], secret: 'PRIVATE_MARK' };
+          return { revision: 42, earned: ['green', 'coupon'], shared: !!f.shared, secret: 'PRIVATE_MARK' };
+        },
+        setInfoBadges: async (id, preview) => {
+          assert.equal(id, user.id);
+          if (preview && !f.valid) return false;
+          f.shared = !!preview;
+          return true;
         },
         awardCurrent: () => f.valid,
       },
@@ -242,6 +248,47 @@ test('private route never opens accounts on public commands or forged callbacks'
   await f.click('money');
   assert.equal(f.financeCalls, 0);
 });
+test('info sharing requires a fresh confirmation in the same private message and can be turned off directly', async t => {
+  const f = fixture(t);
+  const groupClick = { message: { ...qmsg.message, chat: room } };
+  await f.click('info-on', groupClick);
+  assert.equal(f.financeCalls, 0);
+  const preview = async () => {
+    await f.click('info-on');
+    assert.match(f.last().text, /Двойной плюс, Купонщик/);
+    assert.match(f.last().text, /будущие/);
+    return f.last().reply_markup.inline_keyboard[0][1].callback_data.slice(2);
+  };
+  await f.click('money');
+  assert.match(f.last().text, /только тебе/);
+  let token = await preview();
+  await f.click(token, { message: { ...qmsg.message, message_id: 12 } });
+  assert.ok(!f.shared);
+  token = await preview();
+  f.time += 120001;
+  await f.click(token);
+  assert.ok(!f.shared);
+  token = await preview();
+  f.valid = false;
+  await f.click(token);
+  assert.ok(!f.shared);
+  f.valid = true;
+  token = await preview();
+  await f.click(token, groupClick);
+  assert.ok(!f.shared);
+  await f.click(token);
+  assert.ok(f.shared);
+  assert.match(f.last().text, /видно в \/info/);
+  await f.click('info-off', groupClick);
+  assert.ok(f.shared);
+  await f.click('info-off');
+  assert.equal(f.shared, false);
+  await f.click(token);
+  assert.equal(f.shared, false);
+  assert.ok(!f.calls.some(c => c.op !== 'getChatMember' && c.p.chat_id === group));
+  assert.doesNotMatch(JSON.stringify(f.calls), /PRIVATE_MARK/);
+});
+
 test('account publication requires current data, a bound preview and a single explicit private confirmation', async t => {
   const f = fixture(t);
   const prepare = async () => {

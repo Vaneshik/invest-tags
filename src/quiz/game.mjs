@@ -404,12 +404,34 @@ export function game({
         forget(id);
         return replace({ text: 'Игровые данные удалены.', rows: view.tabs });
       }
+      if (pending.op === 'info-on') {
+        const saved = await finance.setInfoBadges(id, pending.awards);
+        cache.delete(id);
+        if (!saved) return replace({ text: 'Расчёт обновился. Проверь значки ещё раз.', rows: view.tabs });
+        return replace(view.portfolio(await money(id)));
+      }
+      if (pending.op !== 'publish') return;
       if (!finance.awardCurrent(id, pending.revision))
         return replace({ text: 'Расчёт обновился. Выбери значок ещё раз.', rows: view.tabs });
       await send(group, { text: pending.text, icons: [pending.icon] });
       return replace({ text: 'Значок опубликован в группе.', rows: view.tabs });
     }
     if (action === 'money') return replace(view.portfolio(await money(id)));
+    if (action === 'info-off') {
+      await finance.setInfoBadges(id, null);
+      cache.delete(id);
+      return replace({
+        text: 'Финансовые значки скрыты из /info. Старые сообщения останутся в чате.',
+        rows: view.tabs,
+      });
+    }
+    if (action === 'info-on') {
+      const awards = await money(id);
+      if (!awards?.revision || awards.shared) return replace(view.portfolio(awards));
+      const token = nonce();
+      previews.set(id, { op: 'info-on', token, awards, message: m.message_id, expire: now() + 120000 });
+      return replace(view.infoPreview(awards, token));
+    }
     if (action === 'choose') {
       const data = await money(id);
       if (!data?.earned?.length) return replace(view.portfolio(data));

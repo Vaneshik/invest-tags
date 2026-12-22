@@ -130,7 +130,7 @@ export function collection(finance = false) {
 }
 
 export function portfolio(data) {
-  const lines = ['Мои счета · только тебе', ''];
+  const lines = [data?.shared ? 'За портфель · видно в /info' : 'За портфель · только тебе', ''];
   const icons = ['💎'];
   const rows = [];
   if (!data) lines.push('Подключить счета · /connect');
@@ -144,10 +144,25 @@ export function portfolio(data) {
     }
     if (!data.earned.length) lines.push('Пока нет значков.');
     if (data.partial) lines.push('Выплаты пока проверить не удалось.');
-    if (data.earned.length) rows.push([button('Поделиться значком…', 'choose')]);
   }
+  if (data?.shared) rows.push([button('Скрыть из /info', 'info-off')]);
+  else if (data?.revision) rows.push([button('Показывать в /info…', 'info-on')]);
+  if (data?.earned?.length) rows[0].push(button('Поделиться одним', 'choose'));
   rows.push([button('Условия', 'conditions'), ...back]);
   return { text: lines.join('\n'), icons, rows };
+}
+
+export function infoPreview(data, token) {
+  const titles = data.earned.map(k => accountBadges[k][1]);
+  return {
+    text: [
+      'Показывать финансовые ачивки в группе?',
+      titles.length ? 'Сейчас · ' + titles.join(', ') : 'Пока нет значков.',
+      'Твой /info покажет все текущие и будущие значки. По названиям можно узнать о выплатах или просадке. Суммы и бумаги останутся в личке.',
+      'После отключения старые сообщения останутся в чате.',
+    ].join('\n\n'),
+    rows: [[button('Отмена', 'money'), button('Включить', 'ok:' + token)]],
+  };
 }
 
 export const rules = {
