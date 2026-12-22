@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { game } from '../src/quiz/game.mjs';
 import { gameStore } from '../src/quiz/store.mjs';
 import { award, standings } from '../src/quiz/score.mjs';
-import { forecast, resolveQuestion, quickQuestion, cloze, quote } from '../src/quiz/questions.mjs';
+import { forecast, resolveQuestion, quote } from '../src/quiz/questions.mjs';
 import { accountAwards, historyAwards } from '../src/portfolio/badges.mjs';
 import { income } from '../src/portfolio/returns.mjs';
 
@@ -61,6 +61,10 @@ function fixture(t) {
       throw { status: 429 };
     }
     if (op === 'sendPoll') {
+      if (p instanceof FormData) {
+        if (f.blockMedia) throw { status: 400 };
+        p = { options: JSON.parse(p.get('options')) };
+      }
       if (f.reject && p.question_entities) throw { status: 400 };
       return {
         message_id: 81,
@@ -93,6 +97,7 @@ function fixture(t) {
         awardCurrent: () => f.valid,
       },
       questions: async () => ({
+        chart: f.chart,
         kind: 'rate',
         key: 'q' + f.polls,
         question: 'Куда ставка?',
@@ -131,13 +136,6 @@ test('a rate-limited result survives a restart and does not award twice', async 
   assert.equal(f.store.read().players[1].all.points, 2);
   assert.equal(f.store.read().result, undefined);
 });
-test('a subtitle cannot disclose a hidden percentage', () => {
-  const title = 'Чистая прибыль «Дом.РФ» выросла на 36% за 11 месяцев // За 11 месяцев прирост составил 36%';
-  const q = cloze({ title, time: start, source: 'Статья', url: 'https://example.com' });
-  assert.equal(q.options[q.win], '36');
-  assert.doesNotMatch(q.question, /36|\/\//);
-});
-
 test('one public poll survives reopening, a duplicate update and a delayed final vote', async t => {
   const f = fixture(t);
   await f.play();
@@ -346,32 +344,6 @@ test('a calendar announcement is not an outcome, previous central bank release n
   assert.equal(await resolveQuestion(q, q.check, async () => before), undefined);
   assert.equal((await resolveQuestion(q, q.check, async () => event('20032026', '15,00'))).win, 0);
 });
-test('Luna can choose a public headline, never an answer or a player', async () => {
-  const items = ['Сбер увеличил прибыль за три квартала', 'Лукойл объявил дивиденды за прошлый год'].map(
-    (title, i) => ({
-      title,
-      source: 'Статья',
-      time: start,
-      url: 'https://example.com/' + i,
-      user: 'SECRET',
-      sender_tag: 'MARK',
-    })
-  );
-  const q = await quickQuestion(items, [], 'mock', async (_, args) => {
-    assert.doesNotMatch(args.body, /SECRET|MARK/);
-    return {
-      ok: true,
-      json: async () => ({
-        status: 'completed',
-        output: [{ type: 'message', content: [{ type: 'output_text', text: '{"id":1,"win":4}' }] }],
-      }),
-    };
-  });
-  assert.equal(q.options[q.win], 'Лукойл');
-  assert.doesNotMatch(q.question, /Лукойл/);
-  assert.equal((await quickQuestion(items, [q.key])).options.includes('Сбер'), true);
-  assert.equal(cloze({ ...items[0], title: 'Ожидают изменений' }), undefined);
-});
 test('financial awards respect missing periods, flow-adjusted drawdowns and unique executed payouts', async () => {
   const data = { fullPeriod: [true, true], dailyFrom: [null, null], twr: [12, 3] };
   const op = (id, kind, units) => ({
@@ -405,4 +377,35 @@ test('financial awards respect missing periods, flow-adjusted drawdowns and uniq
   assert.deepEqual(historyAwards(dates, []), ['diploma']);
   dates.splice(20, 1);
   assert.deepEqual(historyAwards(dates, []), []);
+});
+
+test('chart goes in the poll, then the verified result photo, without player content or broker access', async t => {
+  const f = fixture(t);
+  f.chart = { lines: [{ ticker: 'SBER', price: 270, points: [0, 1, -1] }], start, end: start + 120000 };
+  await f.play();
+  const post = f.last();
+  assert.equal(JSON.parse(post.get('media')).media, 'attach://chart');
+  assert.equal(post.get('is_anonymous'), 'false');
+  assert.equal(post.get('allows_revoting'), 'false');
+  assert.equal(post.get('chart').type, 'image/png');
+  assert.equal(
+    Buffer.from(await post.get('chart').arrayBuffer())
+      .subarray(0, 8)
+      .toString('hex'),
+    '89504e470d0a1a0a'
+  );
+  assert.doesNotMatch([...post.values()].join(''), /SECRET|PRIVATE_MARK|PROFILE_CANARY/);
+  await f.run(vote(1, 0));
+  await f.run(closed([1, 0, 0]));
+  f.fact.chart = { ...f.chart, result: true };
+  f.boot();
+  await f.app.check();
+  assert.equal(f.calls.at(-1).op, 'sendPhoto');
+  assert.match(f.last().get('caption'), /Угадали 1 из 1/);
+  assert.equal(f.last().get('photo'), 'attach://chart');
+  assert.equal(f.financeCalls, 0);
+  f.blockMedia = true;
+  await f.run(command('/quiz', room, 20));
+  assert.equal(f.last().is_anonymous, false);
+  assert.equal(f.polls, 2);
 });

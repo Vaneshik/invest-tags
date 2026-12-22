@@ -4,6 +4,23 @@ import { prefixLines } from '../telegram/emoji.mjs';
 import { recordVote, closePoll, complete, award, shortName } from './score.mjs';
 import { resolveQuestion } from './questions.mjs';
 import * as view from './views.mjs';
+import { chartImage } from './chart.mjs';
+
+function upload(body, bytes) {
+  const form = new FormData();
+  for (const [k, v] of Object.entries(body))
+    if (v !== undefined) form.set(k, typeof v === 'string' ? v : JSON.stringify(v));
+  form.set('chart', new Blob([bytes], { type: 'image/png' }), 'vt.png');
+  return form;
+}
+
+function picture(chart) {
+  try {
+    return chart && chartImage(chart);
+  } catch {
+    return null;
+  }
+}
 
 const member = m =>
   ['creator', 'administrator', 'member'].includes(m.status) || (m.status === 'restricted' && m.is_member);
@@ -59,6 +76,18 @@ export function game({
         };
       return data;
     };
+    const bytes = picture(card.chart);
+    if (bytes && method === 'sendMessage') {
+      const { text: caption, entities: caption_entities, link_preview_options, ...data } = render(emoji);
+      try {
+        return await tg(
+          'sendPhoto',
+          upload({ ...data, caption, caption_entities, photo: 'attach://chart' }, bytes)
+        );
+      } catch (e) {
+        if (![400, 403].includes(e.status)) throw e;
+      }
+    }
     try {
       return await tg(method, render(emoji));
     } catch (error) {
@@ -97,17 +126,26 @@ export function game({
         q = await questions(read().recent);
       } catch {}
       if (!q || q.close < now() + 15000)
-        return send(
-          group,
-          { text: 'Свежих вопросов с проверяемым ответом пока нет. Попробуй /quiz позже.' },
-          extra
-        );
-      const publish = pack => tg('sendPoll', { chat_id: group, ...extra, ...view.pollBody(q, pack) });
+        return send(group, { text: 'Пока нет свежих котировок. Попробуй /quiz позже.' }, extra);
+      const bytes = picture(q.chart);
+      const publish = (pack, image) => {
+        const body = { chat_id: group, ...extra, ...view.pollBody(q, pack) };
+        if (!image) return tg('sendPoll', body);
+        body.media = { type: 'photo', media: 'attach://chart' };
+        return tg('sendPoll', upload(body, image));
+      };
       let posted;
       try {
-        posted = await publish(emoji).catch(e => {
-          if (e.status !== 400 || !emoji) throw e;
-          return publish(null);
+        posted = await publish(emoji, bytes).catch(async e => {
+          if (e.status === 400 && emoji && bytes) {
+            try {
+              return await publish(null, bytes);
+            } catch (failure) {
+              e = failure;
+            }
+          }
+          if (![400, 403].includes(e.status) || (!emoji && !bytes)) throw e;
+          return publish(null, null);
         });
       } catch (e) {
         if ([400, 403].includes(e.status))
@@ -285,7 +323,7 @@ export function game({
         view.button('Удалить игру', 'erase'),
       ]);
     return {
-      text: 'Голоса в Telegram открыты. Игра хранит имя, ID, активный голос, очки, серии, значки и дневной зачёт за 30 дней. После итога бот удаляет подробности голосования. Луна видит только публичные новости.\n\nСкрытие действует при следующем выводе топа. Уже отправленные сообщения и голоса в Telegram остаются. Удаление игрового профиля не отключает счета.',
+      text: 'Голоса в Telegram открыты. Игра хранит имя, ID, активный голос, очки, серии, значки и дневной зачёт за 30 дней. После итога бот удаляет подробности голосования. Для прогнозов нужны только публичные данные рынка.\n\nСкрытие действует при следующем выводе топа. Уже отправленные сообщения и голоса в Telegram остаются. Удаление игрового профиля не отключает счета.',
       rows,
     };
   }
@@ -300,7 +338,7 @@ export function game({
     if (!id || q.from.is_bot || !m?.message_id || m.from?.id !== me.id) return ack();
     const groupMessage = String(m.chat.id) === group;
     const privateMessage = m.chat.type === 'private' && m.chat.id === id;
-    const top = action.match(/^top:(all|month|news):(\d{1,5})$/);
+    const top = action.match(/^top:(all|month|race|news):(\d{1,5})$/);
     if (!(top ? groupMessage : privateMessage)) return ack();
     await ack();
     if (!(await allowed(id))) return;

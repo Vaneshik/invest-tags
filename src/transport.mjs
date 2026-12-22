@@ -40,6 +40,7 @@ const telegramMethods = new Set([
   'setChatMemberTag',
   'sendMessage',
   'sendPoll',
+  'sendPhoto',
   'stopPoll',
   'editMessageText',
   'answerCallbackQuery',
@@ -51,23 +52,39 @@ const telegramMethods = new Set([
 
 // Native HTTPS never follows redirects. Only a coarse status can cross this
 // boundary. Neither upstream response text nor error objects enter bot logs.
-async function send({ hostname, path, agent, headers = {}, timeout = 20000, body }) {
-  const payload = JSON.stringify(body);
+async function send({
+  hostname,
+  path,
+  agent,
+  headers = {},
+  timeout = 20000,
+  body,
+  limit = 32 * 1024 * 1024,
+}) {
+  let payload = JSON.stringify(body);
   try {
+    if (body instanceof FormData) {
+      const multipart = new Response(body);
+      headers = { 'Content-Type': multipart.headers.get('content-type') };
+      payload = Buffer.from(await multipart.arrayBuffer());
+    }
     return await new Promise((resolve, reject) => {
       const req = request(
         {
           hostname,
           path,
-          method: 'POST',
+          method: payload === undefined ? 'GET' : 'POST',
           agent,
           rejectUnauthorized: true,
           signal: AbortSignal.timeout(timeout),
-          headers: {
-            'Content-Type': 'application/json',
-            'Content-Length': Buffer.byteLength(payload),
-            ...headers,
-          },
+          headers:
+            payload === undefined
+              ? {}
+              : {
+                  'Content-Type': 'application/json',
+                  'Content-Length': Buffer.byteLength(payload),
+                  ...headers,
+                },
         },
         res => {
           res.on('error', () => reject(new ServiceError()));
@@ -80,7 +97,7 @@ async function send({ hostname, path, agent, headers = {}, timeout = 20000, body
           const chunks = [];
           res.on('data', chunk => {
             length += chunk.length;
-            if (length > 32 * 1024 * 1024) {
+            if (length > limit) {
               res.destroy();
               reject(new ServiceError());
               return;
@@ -102,6 +119,14 @@ async function send({ hostname, path, agent, headers = {}, timeout = 20000, body
   } catch (e) {
     throw e instanceof ServiceError ? e : new ServiceError();
   }
+}
+
+// Separate connection pool for public ISS requests. No broker credentials.
+const exchangeAgent = new Agent({ ...options, ca: [...rootCertificates, root.toString()] });
+export function moexCandles(url) {
+  const { origin, hostname, pathname, search } = new URL(url);
+  if (origin !== 'https://iss.moex.com' || !pathname.endsWith('/candles.json')) throw new ServiceError();
+  return send({ hostname, path: pathname + search, agent: exchangeAgent, timeout: 4500, limit: 128 * 1024 });
 }
 
 export function client(token, transport = send) {

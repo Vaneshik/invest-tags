@@ -102,7 +102,7 @@ async function main() {
         store,
         tg,
         emoji,
-        questions: questions({ file: process.env.NEWS_FILE }),
+        questions: questions(),
         finance: { accountAwards: app.accountAwards, awardCurrent: app.awardCurrent },
       });
       console.log('Квизы и зачётка подключены.');

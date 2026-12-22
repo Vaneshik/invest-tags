@@ -10,7 +10,7 @@ export const badges = {
   back: ['🔥', 'Камбэк', 'Попадание после двух промахов'],
   oracle: ['🔮', 'Оракул', 'Два верных решения по ставке'],
   rare: ['🖤', 'Чёрный лебедь', 'Вариант угадали не больше 20% из десяти и более игроков'],
-  news: ['📕', 'Читал перед парой', 'Три верных ответа в коротких квизах'],
+  race: ['🏁', 'Форсаж на Кронве', 'Три победы в биржевых гонках'],
   master: ['🏆', 'Защита диплома', '25 попаданий в прогнозах'],
   leader: ['👑', 'Батя потока', 'Первое место за всё время после пяти прогнозов'],
 };
@@ -30,7 +30,14 @@ export function standings(players, period, now) {
   const list = [];
   for (const [id, p] of Object.entries(players)) {
     if (p.hidden) continue;
-    const value = period === 'month' ? empty() : period === 'news' ? p.news : p.all;
+    const value =
+      period === 'month'
+        ? empty()
+        : period === 'news'
+          ? p.news
+          : period === 'race'
+            ? (p.race ?? empty())
+            : p.all;
     if (period === 'month')
       for (const [d, stats] of Object.entries(p.days)) {
         if (Number(d) < cutoff) continue;
@@ -38,7 +45,7 @@ export function standings(players, period, now) {
       }
     if (value.n) list.push({ id, name: p.name, ...value });
   }
-  const eligible = row => period === 'news' || row.n >= 5;
+  const eligible = row => period === 'news' || period === 'race' || row.n >= 5;
   list.sort(
     (a, b) =>
       Number(eligible(b)) - Number(eligible(a)) || b.points - a.points || a.name.localeCompare(b.name, 'ru')
@@ -100,6 +107,7 @@ export function award(players, q, win) {
   const hits = entries.filter(([, v]) => v.choice === win).length;
   const n = entries.length;
   const highlights = [];
+  const winners = [];
   for (const [id, vote] of entries) {
     const p = (players[id] ??= player(vote.name));
     p.name = vote.name;
@@ -112,12 +120,16 @@ export function award(players, q, win) {
     };
     if (q.kind === 'news') {
       add(p.news, hit, Number(hit));
-      if (p.news.hits >= 3) earn('news');
+      if (p.news.hits >= 3 && !p.badges.includes('news')) p.badges.push('news');
       continue;
     }
     const score = hit ? q.options.length - 1 : -1;
     const today = day(q.close);
     add(p.all, hit, score);
+    if (q.mode === 'race') {
+      add((p.race ??= empty()), hit, score);
+      if (p.race.hits >= 3) earn('race');
+    }
     add((p.days[today] ??= empty()), hit, score);
     for (const d in p.days) if (Number(d) < today - 29) delete p.days[d];
     if (!hit) {
@@ -127,6 +139,7 @@ export function award(players, q, win) {
     earn('first');
     if (p.run <= -2) earn('back');
     p.run = Math.max(0, p.run) + 1;
+    if (!p.hidden && q.kind === 'market') winners.push({ name: p.name, run: p.run });
     if (p.run >= 3) earn('streak');
     if (q.kind === 'rate' && ++p.rates >= 2) earn('oracle');
     if (n >= 10 && hits * 5 <= n) earn('rare');
@@ -134,5 +147,5 @@ export function award(players, q, win) {
     if (p.all.hits >= 25) earn('master');
   }
   const highlight = highlights.find(h => h.k === 'solo') ?? highlights.find(h => h.k !== 'first');
-  return { hits, n, highlight };
+  return { hits, n, highlight, winners: winners.sort((a, b) => b.run - a.run).slice(0, 5) };
 }
