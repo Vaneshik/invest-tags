@@ -7,7 +7,7 @@ export function readKey(text) {
   return Buffer.from(text.trim(), 'hex');
 }
 
-function seal(key, context, value) {
+export function seal(key, context, value) {
   const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', key, iv);
   cipher.setAAD(Buffer.from(context));
@@ -20,7 +20,7 @@ function seal(key, context, value) {
   }
 }
 
-function open(key, context, bytes) {
+export function open(key, context, bytes) {
   const blob = Buffer.from(bytes);
   const decipher = createDecipheriv('aes-256-gcm', key, blob.subarray(0, 12));
   decipher.setAAD(Buffer.from(context));

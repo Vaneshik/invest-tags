@@ -12,6 +12,7 @@ pre-v2/
 /tls/
 *.sqlite*
 *.db*
+quiz.enc*
 *.dump
 *.log
 

@@ -43,6 +43,7 @@ curl -fsS https://tags.example.org/app -o /dev/null
 
 ```bash
 git pull --ff-only
+bash scripts/init.sh
 docker compose config -q
 docker compose up -d --build
 docker compose ps
@@ -50,6 +51,8 @@ docker compose run --rm --no-deps ops verify
 ```
 
 После привязки группы `ops verify` проверяет целостность базы, ключ и зашифрованные записи. Успешный ответ — `verified`.
+
+Для старой установки `scripts/init.sh` создаёт отдельный ключ квизов `secrets/quiz_key`. Существующие ключи и токен сохраняются. Игровая статистика лежит в `/data/quiz.enc` и в резервную копию `ops backup` не входит. Для её переноса при остановленном боте сохрани этот файл и отдельно ключ квизов. Не восстанавливай удалённые профили из старой копии.
 
 ## Резервная копия и проверка восстановления
 

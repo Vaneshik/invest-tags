@@ -7,6 +7,7 @@ export const commands = [
   ['profit', 'Обновить доходность и тег сейчас'],
   ['status', 'Прибыль, TWR, Modified Dietz и сумма дневных'],
   ['income', 'Купоны и дивиденды'],
+  ['badges', 'Зачётка и личные ачивки'],
   ['tokens', 'Заменить или убрать токен'],
   ['help', 'Как подключиться и как считается тег'],
   ['disconnect', 'Отключить все счета и удалить историю'],
@@ -21,6 +22,8 @@ export async function registerMenu(tg, origin, chatId, withNews = false) {
       scope: { type: 'chat', chat_id: chatId },
       commands: [
         { command: 'profit', description: 'Обновить и показать мой TWR за 30 и 365 дней' },
+        { command: 'quiz', description: 'Открытый прогноз или квиз по новости' },
+        { command: 'top', description: 'Топ прогнозов и квизов' },
         ...extra,
       ],
     });
@@ -41,6 +44,7 @@ export const reports = [button('Моя доходность', 'status'), button(
 export const manage = [button('Мои токены', 'page:0'), button('Добавить токен', 'add')];
 export const guide = [button('Где взять токен?', 'guide')];
 export const back = [homeRow];
+const achievements = [button('Моя зачётка', 'g:card')];
 
 export function home(data) {
   if (!data || data.removing)
@@ -55,7 +59,12 @@ export function home(data) {
         'Создайте токен Т‑Инвестиций только для чтения. Можно использовать отдельный токен для каждого счёта.',
         'Вставляйте токены только в мини-приложение. Не отправляйте их в чат.',
       ].join('\n'),
-      keyboard: [[button('Подключить счета', 'add')], guide, [button('Как это работает?', 'help')]],
+      keyboard: [
+        [button('Подключить счета', 'add')],
+        guide,
+        achievements,
+        [button('Как это работает?', 'help')],
+      ],
     };
   const n = counts(data);
   const state = data.paused
@@ -75,7 +84,7 @@ export function home(data) {
       'Счетов — ' + n.count + ' · Активных токенов — ' + n.tokenCount,
       'Обновление каждые 15 минут или по /profit. В группе видны только проценты.',
     ].join('\n\n'),
-    keyboard: [reports, manage, [button('Помощь', 'help')]],
+    keyboard: [reports, manage, achievements, [button('Помощь', 'help')]],
   };
 }
 
@@ -87,6 +96,7 @@ export const guides = {
       '1. Нажмите «Подключить» или откройте /connect и введите токены в мини-приложении.',
       '2. В /status проверьте, сколько счетов подключено и какой тег видит группа.',
       '3. В /tokens можно добавить, заменить или убрать отдельный токен.',
+      '4. В группе /quiz открывает общий вопрос, /top показывает очки. В личке /badges — твоя зачётка. Играть можно без счёта.',
       '',
       'Форма действует 10 минут. Если время вышло, закройте и откройте её снова.',
       'В группе /profit обновит и покажет ваш TWR, даже если вы администратор или владелец. Суммы в рублях видны только в личке по /status.',

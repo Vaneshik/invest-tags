@@ -123,9 +123,9 @@ export async function calculate(profile, resolved) {
   return { ...base, ...(await measure(call, profile ?? {}, ids)) };
 }
 
-export async function payoutReport(resolved) {
+export async function payoutReport(resolved, stats) {
   if (resolved.missing.length || !resolved.ids.length) throw new LinkError('paused');
-  return income(resolved.call, resolved.ids);
+  return income(resolved.call, resolved.ids, Date.now(), stats);
 }
 
 // Remove locally first, even if the broker is offline. Do not retain amounts
@@ -137,6 +137,7 @@ export function afterRemoval(profile, edit) {
     nextNumber: edit.nextNumber,
     ids,
     history: rebaseHistory(profile, ids),
+    trackingSince: Date.now(),
     returns: [null, null],
     estimated: [false, false],
     recalculate: true,

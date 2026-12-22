@@ -589,7 +589,7 @@ test('profit hint is registered only for the configured chat', async () => {
   assert.deepEqual(calls[1].scope, { type: 'chat', chat_id: '-123' });
   assert.deepEqual(
     calls[1].commands.map(x => x.command),
-    ['profit']
+    ['profit', 'quiz', 'top']
   );
 });
 test('only TWR reaches a public message and tag, while private status keeps all metrics', async t => {

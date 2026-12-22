@@ -1,4 +1,5 @@
 import { messenger } from './emoji.mjs';
+import { accountAwards } from '../portfolio/badges.mjs';
 import { tag, needsUpdate } from '../portfolio/returns.mjs';
 import { confirmConnection, statusText, incomeText, removalMenu, tokenMenu } from './messages.mjs';
 import {
@@ -465,6 +466,26 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username,
   return {
     begin,
     connect,
+    accountAwards: id =>
+      lock(id, async () => {
+        const data = db.get(id);
+        if (!data || data.removing) return null;
+        if (!reportable(data)) return { unavailable: true };
+        const revision = String(data.version) + '/' + data.history.at(-1).time;
+        const stats = {};
+        try {
+          const resolved = await refresh(id, data);
+          if (JSON.stringify(resolved.ids) !== JSON.stringify(data.ids)) return { unavailable: true };
+          const periods = await payoutReport(resolved, stats);
+          return { revision, earned: accountAwards(data, periods, stats) };
+        } catch {
+          return { revision, earned: accountAwards(data), partial: true };
+        }
+      }),
+    awardCurrent(id, revision) {
+      const data = db.get(id);
+      return reportable(data) && revision === String(data.version) + '/' + data.history.at(-1).time;
+    },
     update,
     groupMessage,
     privateMessage,

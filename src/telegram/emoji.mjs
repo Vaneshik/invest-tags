@@ -7,6 +7,7 @@ const buttons = new Map([
   ['method', '💻'],
   ['help', '❓'],
   ['guide', '📕'],
+  ['g:card', '🎓'],
 ]);
 
 export async function loadEmoji(tg, name) {
@@ -27,7 +28,7 @@ export async function loadEmoji(tg, name) {
   }
 }
 
-function prefixLines(body, icons, lookup) {
+export function prefixLines(body, icons, lookup) {
   const entities = [];
   let offset = 0;
   const text = body.text

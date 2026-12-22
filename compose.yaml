@@ -33,7 +33,7 @@ services:
       OWNER_ID: ${OWNER_ID:-}
       OWNER_LINK_HASH: ${OWNER_LINK_HASH:-}
       OWNER_LINK_EXPIRES: ${OWNER_LINK_EXPIRES:-}
-    secrets: [telegram, key]
+    secrets: [telegram, key, quiz_key]
     healthcheck:
       test:
         - CMD
@@ -65,3 +65,5 @@ secrets:
     file: ./secrets/telegram
   key:
     file: ./secrets/key
+  quiz_key:
+    file: ./secrets/quiz_key

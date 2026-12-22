@@ -1,4 +1,5 @@
 import { dailyReturns, priceHistory } from './daily.mjs';
+import { historyAwards } from './badges.mjs';
 import { reconstruct } from './history.mjs';
 import { AccessError } from '../transport.mjs';
 
@@ -92,6 +93,7 @@ async function* operations(call, ids, from, to, kinds) {
         if (op.id) processed.add(op.id);
         yield {
           accountId,
+          id: op.id,
           time,
           kind,
           payment: op.payment,
@@ -122,9 +124,10 @@ export async function flows(call, ids, from, to) {
 }
 
 // Private cash report, not a component to add to the Dietz percentage.
-export async function income(call, ids, to = Date.now()) {
+export async function income(call, ids, to = Date.now(), stats) {
+  if (stats) stats.dividends = 0;
   const periods = [30, 365].map(days => ({ days, totals: {} }));
-  for await (const { time, kind, payment } of operations(call, ids, to - 365 * DAY, to, payouts)) {
+  for await (const { id, time, kind, payment } of operations(call, ids, to - 365 * DAY, to, payouts)) {
     if (
       !/^[a-z]{3}$/i.test(payment?.currency ?? '') ||
       !/^-?\d+$/.test(payment.units) ||
@@ -134,6 +137,7 @@ export async function income(call, ids, to = Date.now()) {
     const currency = payment.currency.toUpperCase();
     const raw = BigInt(payment.units) * 1000000000n + BigInt(payment.nano ?? 0);
     const amount = kind === 'DIV_EXT' && raw < 0n ? -raw : raw;
+    if (stats && id && kind === 'DIVIDEND' && raw > 0n) stats.dividends++;
     for (const { days, totals } of periods) {
       if (time <= to - days * DAY) continue;
       const byCurrency = (totals[kind] ??= {});
@@ -256,12 +260,19 @@ export async function measure(call, old, verifiedIds) {
     }
   }
   const daily = series.map(points => dailyReturns(points, ops));
+  const since =
+    old?.ids?.join(',') === ids.join(',') ? (old.trackingSince ?? history[0]?.time ?? end.time) : end.time;
   const results = starts.map(s => performanceFor(s, end, ops));
   const returns = results.map(r => r?.percent ?? null);
   const profits = results.map(r => r?.profit ?? null);
   return {
     ids,
     history: [...history, end],
+    trackingSince: since,
+    historyAwards: historyAwards([...history.filter(p => p.time >= since), end], ops),
+    fullPeriod: series.map(
+      (points, i) => points.every(Boolean) && !daily[i].firstValue && points[0].value > 0
+    ),
     returns,
     profits,
     twr: daily.map(d => d.twr),

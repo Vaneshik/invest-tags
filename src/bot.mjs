@@ -6,6 +6,9 @@ import { createNews } from './news/digest.mjs';
 import { createApp, left } from './telegram/app.mjs';
 import { registerMenu } from './telegram/menu.mjs';
 import { loadEmoji } from './telegram/emoji.mjs';
+import { game } from './quiz/game.mjs';
+import { gameStore } from './quiz/store.mjs';
+import { questions } from './quiz/questions.mjs';
 import { vault, readKey } from './storage/vault.mjs';
 import { web } from './web/server.mjs';
 import { setup } from './telegram/setup.mjs';
@@ -65,6 +68,8 @@ async function main() {
   const pending = links();
   const news = process.env.NEWS_FILE ? createNews({ file: process.env.NEWS_FILE, dir }) : undefined;
   let app,
+    quiz,
+    tick,
     job,
     offset = 0,
     lastPoll = Date.now();
@@ -77,7 +82,35 @@ async function main() {
     } finally {
       key.fill(0);
     }
-    app = createApp({ db, links: pending, origin, chatId: binding.group, username: me.username, tg, news, emoji });
+    app = createApp({
+      db,
+      links: pending,
+      origin,
+      chatId: binding.group,
+      username: me.username,
+      tg,
+      news,
+      emoji,
+    });
+    let gameKey;
+    try {
+      gameKey = readKey(secret('quiz_key'));
+      const store = gameStore(dir, gameKey, binding.group);
+      quiz = game({
+        group: binding.group,
+        me,
+        store,
+        tg,
+        emoji,
+        questions: questions({ file: process.env.NEWS_FILE }),
+        finance: { accountAwards: app.accountAwards, awardCurrent: app.awardCurrent },
+      });
+      console.log('Квизы и зачётка подключены.');
+    } catch {
+      console.warn('Не удалось открыть хранилище квизов.');
+    } finally {
+      gameKey?.fill(0);
+    }
     job = schedule(app);
     console.log('Invest Tags запущен.');
   }
@@ -96,8 +129,16 @@ async function main() {
   async function handle(u) {
     try {
       const change = u.chat_member;
-      if (app && String(change?.chat.id) === binding.group && left(change.new_chat_member))
+      if (app && String(change?.chat.id) === binding.group && left(change.new_chat_member)) {
+        quiz?.forget(change.new_chat_member.user.id);
         await app.leave(change.new_chat_member.user.id);
+      }
+      if (quiz && (await quiz.handle(u))) return;
+      if (
+        u.callback_query?.data?.startsWith('g:') ||
+        /^\/(?:quiz|top|badges|start badges)(?:@|\s|$)/i.test(u.message?.text ?? '')
+      )
+        return;
       if (u.callback_query && app) await app.callback(u.callback_query);
       if (u.message) {
         if (app && u.message.chat.type === 'private') await app.privateMessage(u.message);
@@ -127,7 +168,7 @@ async function main() {
         offset,
         timeout: 25,
         limit: 30,
-        allowed_updates: ['message', 'chat_member', 'callback_query'],
+        allowed_updates: ['message', 'chat_member', 'callback_query', 'poll', 'poll_answer'],
       });
       lastPoll = Date.now();
     } catch {
@@ -147,7 +188,16 @@ async function main() {
       if (!app && binding.group) activate();
       offset = u.update_id + 1;
     }
+    if (quiz && !tick && !stopping.signal.aborted) {
+      tick = quiz
+        .check()
+        .catch(() => console.warn('Не удалось проверить итог квиза.'))
+        .finally(() => {
+          tick = null;
+        });
+    }
   }
+  await tick;
   await Promise.allSettled(newsJobs);
   await job;
   if (server.listening) await new Promise(resolve => server.close(resolve));

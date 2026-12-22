@@ -8,7 +8,7 @@ if (( EUID != 0 )); then
   printf '%s\n' 'Запусти от root — sudo bash scripts/init.sh' >&2
   exit 1
 fi
-if [[ -L secrets || -L secrets/key || -L secrets/telegram || -L backups ]]; then
+if [[ -L secrets || -L secrets/key || -L secrets/quiz_key || -L secrets/telegram || -L backups ]]; then
   printf '%s\n' 'Вместо каталогов или файлов найдены символические ссылки. Проверь secrets/ и backups/.' >&2
   exit 1
 fi
@@ -35,7 +35,11 @@ if [[ ! -e secrets/telegram ]]; then
   printf '%s' "$token" > secrets/telegram
   unset token
 fi
+if [[ ! -e secrets/quiz_key ]]; then
+  od -An -v -N32 -tx1 /dev/urandom | tr -d ' \n' > secrets/quiz_key
+fi
+grep -Eq '^[0-9a-fA-F]{64}$' secrets/quiz_key
 test -s secrets/telegram
-chown 0:10001 secrets/key secrets/telegram
-chmod 0440 secrets/key secrets/telegram
-printf '%s\n' 'Готово. Сохрани копию secrets/key отдельно от базы.'
+chown 0:10001 secrets/key secrets/telegram secrets/quiz_key
+chmod 0440 secrets/key secrets/telegram secrets/quiz_key
+printf '%s\n' 'Готово. Сохрани копии secrets/key и secrets/quiz_key отдельно от базы.'
