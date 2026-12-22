@@ -1,4 +1,4 @@
-import { newsView, newsControls } from './news.mjs';
+import { newsView } from './news.mjs';
 import { tag, needsUpdate } from '../portfolio/returns.mjs';
 import { confirmConnection, statusText, incomeText, removalMenu, tokenMenu } from './messages.mjs';
 import {
@@ -29,7 +29,6 @@ function reportable(data) {
 }
 
 export function createApp({ db, links, origin, chatId, tg, makeClient, username, news }) {
-  const controls = newsControls(tg, chatId);
   const active = new Map();
   const confirmations = new Map();
 
@@ -331,14 +330,12 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username,
         ...(msg.is_topic_message ? { message_thread_id: msg.message_thread_id } : {}),
       });
     }
-    const message = await tg('sendMessage', {
+    return tg('sendMessage', {
       chat_id: msg.chat.type === 'private' ? msg.chat.id : chatId,
       ...newsView(issue),
       ...(msg.message_id ? { reply_parameters: { message_id: msg.message_id } } : {}),
       ...(msg.is_topic_message ? { message_thread_id: msg.message_thread_id } : {}),
     });
-    controls.remember(message, issue);
-    return message;
   }
 
   async function groupMessage(msg) {
@@ -396,7 +393,8 @@ export function createApp({ db, links, origin, chatId, tg, makeClient, username,
   }
 
   async function callback(q) {
-    if (String(q.data).startsWith('news:')) return controls.handle(q);
+    if (String(q.data).startsWith('news:'))
+      return tg('answerCallbackQuery', { callback_query_id: q.id, text: 'Выпуск устарел. Открой /news.' });
     const id = q.from?.id;
     if (!id || q.from.is_bot || q.message?.chat?.type !== 'private' || q.message.chat.id !== id) return;
     await tg('answerCallbackQuery', { callback_query_id: q.id }).catch(() => {});

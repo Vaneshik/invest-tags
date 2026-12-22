@@ -35,6 +35,11 @@ const publishers = new Map(
 
 const hour = 3600000;
 const categories = [
+  [
+    'Долг',
+    /санаци[ияюе]|банкротств|реструктуризац.{0,25}(долг|займ|облигац)|(?:моратори|замороз|приостанов|отлож).{0,30}(?:выплат|платеж|погаш|долг)|(?:выплат|погашени).{0,45}(?:отложен|приостанов|заморо)|дефолт.{0,25}(облигац|бондам)/,
+    121,
+  ],
   ['Торги', /(?:приостанов|возобнов|прекращ|останов).{0,30}торг|делистинг|дефолт.{0,30}облигац/, 100],
   ['Ставка', /ключев.{1,4} ставк|ставк.{1,12}(?:ЦБ|Банк[а ] России)/i, 95],
   ['Дивиденды', /дивиденд/, 85],
@@ -58,7 +63,7 @@ const categories = [
 function article(row, now) {
   const pub = publishers.get(row?.source);
   const time = Date.parse(row?.published);
-  if (!pub || !Number.isFinite(time) || time > now || now - time > 12 * hour) return;
+  if (!pub || !Number.isFinite(time) || time > now || now - time > 24 * hour) return;
   if (
     typeof row.title !== 'string' ||
     row.title.length > 240 ||
@@ -140,7 +145,13 @@ function candidate(row, now) {
     local ||
     /акционер|на акцию|эмитент|совет директор/.test(text) ||
     (codes.length && !/сша|nasdaq|s&p 500|американск|еврозон|индии|кита[ея]|евросоюз|европейск/.test(text));
-  if (!official && !issuer && !['Нефть', 'Рынок'].includes(topic)) return;
+  const debt = topic === 'Долг' && /облигац|бондам|застройщик|девелопер|кредитор|эмитент|ипотек/.test(text);
+  if (!official && !issuer && !debt && !['Нефть', 'Рынок'].includes(topic)) return;
+  if (
+    topic === 'Долг' &&
+    ((!codes.length && !debt) || /физлиц|граждан|банкротств.{0,8}россиян|интервью|злоупотреблен/.test(text))
+  )
+    return;
   if (
     ['Санкции', 'Экономика', 'Ставка'].includes(topic) &&
     !official &&
@@ -199,6 +210,19 @@ function sameStory(a, b) {
     // A resumption is an update to a halt, not a second report of it.
     if (a.topic === 'Торги' && /возобнов/i.test(a.title) !== /возобнов/i.test(b.title)) return false;
     return true;
+  }
+  if (a.topic === 'Долг') {
+    // Match a quoted issuer to an unquoted spelling in a second headline.
+    const issuer = title =>
+      title
+        .toLowerCase()
+        .replaceAll('ё', 'е')
+        .match(/(?:«|гк |пао )([а-яa-z]{5,})/i)?.[1];
+    const mentions = (x, y) => {
+      const company = issuer(x.title);
+      return company && y.title.toLowerCase().replaceAll('ё', 'е').includes(company.slice(0, 6));
+    };
+    if (mentions(a, b) || mentions(b, a)) return true;
   }
   const words = s =>
     new Set(

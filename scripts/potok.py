@@ -34,7 +34,7 @@ def snapshot():
     if not health["ok"] or abs((now - dt.datetime.fromisoformat(health["last_check"])).total_seconds()) > 300:
         raise RuntimeError("Potok stale")
     params = dict(source=SOURCES, lang="ru", live=1, clean=1, limit=500,
-                  since=(now - dt.timedelta(hours=12)).isoformat(), until=now.isoformat())
+                  since=(now - dt.timedelta(hours=24)).isoformat(), until=now.isoformat())
     items = []
     for _ in range(10):
         page = api("items?" + urlencode(params))

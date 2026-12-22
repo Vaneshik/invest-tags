@@ -13,7 +13,7 @@ export const commands = [
 ].map(([command, description]) => ({ command, description }));
 
 export async function registerMenu(tg, origin, chatId, withNews = false) {
-  const extra = withNews ? [{ command: 'news', description: '🦆 Чё по рынку за 12 часов?' }] : [];
+  const extra = withNews ? [{ command: 'news', description: '🦆 Чё по рынку за сутки?' }] : [];
   const scope = { type: 'all_private_chats' };
   await tg('setMyCommands', { scope, commands: [...commands, ...extra] });
   if (chatId)

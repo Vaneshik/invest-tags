@@ -7,7 +7,7 @@ import { headlines, shortlist } from '../src/news/market.mjs';
 import { createNews, finalists, select, twoStage } from '../src/news/digest.mjs';
 import { scoreBatch } from '../src/news/luna.mjs';
 import { articleReader, extract } from '../src/news/articles.mjs';
-import { newsView, spin } from '../src/telegram/news.mjs';
+import { newsView } from '../src/telegram/news.mjs';
 import { createApp } from '../src/telegram/app.mjs';
 import { registerMenu } from '../src/telegram/menu.mjs';
 import { sync } from '../src/news/sync.mjs';
@@ -39,7 +39,7 @@ test('only recent, material market stories and publisher links survive filtering
     { ...row, url: 'https://bad@rbc.ru/1' },
     { ...row, url: 'javascript:alert(1)' },
     { ...row, published: new Date(now + 1).toISOString() },
-    { ...row, published: new Date(now - 13 * 3600000).toISOString() },
+    { ...row, published: new Date(now - 25 * 3600000).toISOString() },
     { ...row, title: 'Аналитики прогнозируют снижение ключевой ставки' },
     { ...row, title: 'Спортсмены России обсуждают санкции на соревнованиях' },
     { ...row, title: 'Индекс Мосбиржи вырос на 0,48%' },
@@ -118,7 +118,7 @@ test('a repeated headline is kept as a link without a redundant AI explanation',
   assert.equal(select(items, [{ id: 0, why: 'Условия сделки не раскрыты.' }])[0].why, '');
   assert.equal(picked.why, '');
   assert.equal(picked.title, row.title);
-  assert.doesNotMatch(newsView({ items: [picked], asOf: now }, true).text, /ИИ ·/);
+  assert.doesNotMatch(newsView({ items: [picked], asOf: now }).text, /ИИ ·/);
 });
 
 test('rank previously excluded headlines without a ticker, preserve subheadings, deduplicate exact headlines', () => {
@@ -236,7 +236,7 @@ test('one shared digest, no key needed, persist the limit even on failure and re
       calls++;
       if (calls === 1) return grades({ 0: 83 });
       if (calls === 3) throw new Error('offline');
-      return reply([{ ...event, evidence: 1 }]);
+      return reply([{ id: 0, facts: [{ text: event.why, evidence: [1] }] }]);
     },
   };
   writeFileSync(file, JSON.stringify(feed(row)));
@@ -247,8 +247,14 @@ test('one shared digest, no key needed, persist the limit even on failure and re
   const news = createNews(options);
   const results = await Promise.all([news(), news(), news()]);
   assert.equal(calls, 2);
-  for (const issue of results) assert.ok(newsView(issue, true).text.includes(event.why));
+  for (const issue of results) assert.ok(newsView(issue).text.includes(event.why));
   assert.deepEqual(await createNews(options)(), results[0]);
+  writeFileSync(
+    file,
+    JSON.stringify(feed(row, { ...row, title: 'Свежий заголовок', url: 'https://www.rbc.ru/new' }))
+  );
+  assert.equal(newsView(await createNews(options)()).text, newsView(results[0]).text);
+  assert.equal(calls, 2);
   time += 31 * 60000;
   await assert.rejects(news());
   writeFileSync(file, JSON.stringify({ ...feed(row, { ...row, title: 'Вторая новость' }), asOf: time }));
@@ -265,7 +271,7 @@ test('only finalists are read, evidence is checked per article and never cached'
     time: now,
     url: row.url + i,
   }));
-  const quote = 'На дивиденды направят 25,8 млн рублей.';
+  const quote = 'На дивиденды направят 25,8 млн рублей. Реестр закроют 19 марта.';
   let reads = 0;
   const options = {
     dir,
@@ -290,23 +296,30 @@ test('only finalists are read, evidence is checked per article and never cached'
         assert.ok(input.every(i => !i.article && !i.excerpt));
         return grades({ 0: 90, 1: 85, 2: 80, 3: 20 });
       }
-      assert.equal(input[0].article, '[1] Текст статьи. [2] ' + quote);
+      assert.equal(input[0].article, '[1] Текст статьи. [2] ' + quote.replace('Реестр', '[3] Реестр'));
       assert.equal(input[1].excerpt, '[1] Другой материал о компании.');
       assert.doesNotMatch(body.input, /private|https:/);
       return reply([
-        { id: 0, why: 'Общая сумма выплат — 25,8 млн рублей.', evidence: 2 },
-        { id: 1, why: 'Выплатят 25,8 млн рублей.', evidence: 2 },
-        { id: 2, why: 'Сделка закрыта.', evidence: 0 },
+        {
+          id: 0,
+          facts: [
+            { text: 'Общая сумма выплат — 25,8 млн рублей.', evidence: [2] },
+            { text: 'Дата закрытия реестра — 19 марта.', evidence: [2, 3] },
+            { text: 'Прибыль выросла на 77%.', evidence: [2, 3] },
+          ],
+        },
+        { id: 1, facts: [{ text: 'Выплатят 25,8 млн рублей.', evidence: [2] }] },
+        { id: 2, facts: [{ text: 'Сделка закрыта.', evidence: [0] }] },
       ]);
     },
   };
   const first = await twoStage(items, options);
   assert.deepEqual(
     first.map(x => x.why),
-    ['Общая сумма выплат — 25,8 млн рублей.', '', '']
+    ['Общая сумма выплат — 25,8 млн рублей. Дата закрытия реестра — 19 марта.', '', '']
   );
   assert.doesNotMatch(
-    readFileSync(join(dir, 'news-final-v3.json'), 'utf8'),
+    readFileSync(join(dir, 'news-final-v4.json'), 'utf8'),
     /На дивиденды|Текст статьи|https/
   );
   assert.deepEqual(await twoStage(items, { ...options, cachedOnly: true }), first);
@@ -320,7 +333,7 @@ test('only finalists are read, evidence is checked per article and never cached'
   );
   const second = await twoStage([{ ...items[0], url: row.url + 'changed' }, ...items.slice(1)], {
     ...options,
-    request: async () => reply([{ id: 0, why: 'Направят 75 млн рублей.', evidence: 2 }]),
+    request: async () => reply([{ id: 0, facts: [{ text: 'Направят 75 млн рублей.', evidence: [2] }] }]),
   });
   assert.equal(second[0].why, '');
 });
@@ -335,7 +348,7 @@ test('article reader uses fixed public paths, strips tracking, ignores comments 
   const urls = [];
   const read = articleReader(async (url, options) => {
     urls.push(url);
-    assert.equal(options.redirect, 'error');
+    assert.equal(options.redirect, 'manual');
     assert.deepEqual(Object.keys(options.headers), ['User-Agent']);
     return new Response(html, { headers: { 'content-type': 'text/html' } });
   });
@@ -424,111 +437,83 @@ test('private relay only accepts fresh bounded snapshots and preserves the previ
   assert.equal(readFileSync(path, 'utf8'), text);
 });
 
-test('news buttons edit only the original message and spin privately without fetching a new issue', async () => {
-  const calls = [];
-  let builds = 0;
-  const chat = { id: -42, type: 'supergroup' };
-  const tg = async (method, p) => {
-    calls.push({ method, ...p });
-    if (method === 'sendMessage') return { message_id: 5, chat };
+test('a full day of stories is available, including restructuring proposals without tickers', () => {
+  const debt = {
+    ...row,
+    tickers: [],
+    title: 'Банки обсуждают заморозку выплат по облигациям застройщика',
+    published: new Date(now - 23 * 3600000).toISOString(),
   };
-  const issue = {
-    asOf: Date.now(),
-    items: [
-      {
-        title: 'Акционеры утвердили дивиденды',
-        why: 'Отсечка 29 декабря.',
-        url: row.url,
-        source: 'РБК',
-        time: now,
-      },
-    ],
+  const outside = {
+    ...debt,
+    title: 'Вчера обсуждали санацию застройщика',
+    published: new Date(now - 24 * 3600000 - 1).toISOString(),
   };
-  const app = createApp({
-    chatId: '-42',
-    tg,
-    news: async () => {
-      builds++;
-      return issue;
-    },
+  const f = feed(debt, outside);
+  assert.deepEqual(
+    headlines(f, now).map(i => i.title),
+    [debt.title]
+  );
+  assert.deepEqual(
+    shortlist(f, now).map(i => i.title),
+    [debt.title]
+  );
+});
+
+test('offline debt coverage combines issuer aliases and skips unrelated personal insolvency', () => {
+  const make = (title, i) => ({ ...row, tickers: [], url: 'https://www.rbc.ru/' + i, title });
+  const f = feed(
+    make('Выплаты по кредитам и бондам «Самолета» могут быть отложены', 1),
+    make('Власти обсуждают заморозку выплат по облигациям ГК Самолет', 2),
+    make('Верховный суд РФ о банкротстве физических лиц', 3)
+  );
+  assert.equal(shortlist(f, now).length, 1);
+  assert.equal(shortlist(f, now)[0].topic, 'Долг');
+});
+
+test('an article redirect is skipped without following it or losing the next story', async () => {
+  const text =
+    'Годовое собрание акционеров обсудит дивиденды по результатам отчётного года. Заседание пройдёт в мае.';
+  const requests = [];
+  const read = articleReader(async (url, options) => {
+    requests.push(url);
+    assert.equal(options.redirect, 'manual');
+    if (requests.length === 1) return Response.redirect('https://example.test/other');
+    return new Response('<script>' + JSON.stringify({ articleBody: text }) + '</script>', {
+      headers: { 'content-type': 'text/html' },
+    });
   });
-  await app.groupMessage({ from: { id: 1 }, chat, message_id: 4, text: '/news' });
-  const press = (data, overrides = {}) =>
-    app.callback({ id: 'cb', from: { id: 2 }, message: { chat, message_id: 5 }, data, ...overrides });
-  const brief = calls[0];
-  assert.match(brief.text, /💸/);
-  assert.doesNotMatch(brief.text, /РБК|декабря|ИИ ·/);
-  await press('news:full');
-  const full = calls.at(-1);
-  assert.equal(full.method, 'editMessageText');
-  assert.equal(full.message_id, 5);
-  assert.equal(full.chat_id, chat.id);
-  assert.match(full.text, /Отсечка 29 декабря/);
-  assert.match(full.text, /РБК/);
-  assert.equal(full.reply_markup.inline_keyboard[0][0].callback_data, 'news:short');
-  await press('news:full');
-  assert.equal(calls.at(-1).method, 'answerCallbackQuery');
-  await press('news:short');
-  assert.equal(calls.at(-1).text, brief.text);
-  const n = calls.length;
-  await press('news:spin');
-  await press('news:spin');
-  assert.equal(calls.length, n + 2);
-  assert.notEqual(calls[n].text, calls[n + 1].text);
-  for (const p of calls.slice(n)) {
-    assert.equal(p.method, 'answerCallbackQuery');
-    assert.equal(p.show_alert, true);
-    assert.match(p.text, /Акционеры утвердили дивиденды/);
-    assert.ok(p.text.length <= 200);
-  }
-  await press('news:full', { message: { chat: { id: -43, type: 'group' }, message_id: 5 } });
-  assert.equal(calls.length, n + 2);
-  await press('news:full', { message: { chat, message_id: 6 } });
-  assert.match(calls.at(-1).text, /устарел/);
-  issue.asOf -= 13 * 3600000;
-  await press('news:spin');
-  assert.match(calls.at(-1).text, /устарел/);
-  assert.equal(builds, 1);
+  const a = [123, 124].map(n => ({
+    title: 'Собрание обсудит дивиденды',
+    url: 'https://www.bfm.ru/news/' + n,
+  }));
+  assert.deepEqual(await read(a), [{}, { article: text }]);
+  assert.deepEqual(
+    requests,
+    a.map(i => i.url)
+  );
 });
 
-test('private news controls are bound to the recipient and do not route to portfolio controls', async () => {
-  const calls = [];
-  const chat = { type: 'private', id: 71 };
-  const tg = async (method, p) => {
-    calls.push(method);
-    if (method === 'getChatMember') return { status: 'member' };
-    if (method === 'sendMessage') return { chat, message_id: 77 };
-  };
-  const news = async () => ({ asOf: Date.now(), items: shortlist(feed(row), now) });
-  const app = createApp({ chatId: '-1', news, tg });
-  await app.privateMessage({ chat, from: { id: 71 }, text: '/news' });
-  const press = id =>
-    app.callback({ id: 'cb', message: { chat, message_id: 77 }, from: { id }, data: 'news:full' });
-  await press(72);
-  assert.equal(calls.at(-1), 'sendMessage');
-  await press(71);
-  assert.equal(calls.at(-1), 'editMessageText');
-});
-
-test('a short preview keeps the link and escapes HTML, even for long article titles', () => {
+test('each annotation uses its own native expandable quote, local date and escaped publisher link', () => {
   const item = {
     url: row.url,
     source: 'РБК',
-    time: now,
+    time: Date.parse('2026-12-21T21:15:00Z'),
     why: 'Один & два',
-    title: 'Процент // Суд & банк ' + 'слово '.repeat(35),
+    title: 'Процент // Суд & банк идут на мировую',
   };
-  const issue = { items: [item], asOf: now };
-  const brief = newsView(issue);
-  const full = newsView(issue, true);
-  assert.match(brief.text, /⚖️.*Суд &amp; банк.*…/);
-  assert.doesNotMatch(brief.text, /Процент/);
-  assert.match(full.text, /Процент .*Один &amp; два/s);
-  assert.ok(spin([item]).text.length <= 200);
-  const win = spin([item], undefined, () => 0);
-  assert.match(win.text, /🦆  🦆  🦆/);
-  assert.notEqual(spin([item], win.joke, () => 0).joke, win.joke);
-  assert.equal(newsView({ items: [], asOf: now }).reply_markup, undefined);
+  const view = newsView({ items: [item, { ...item, why: 'Второй текст.' }, { ...item, why: '' }] });
+  assert.equal(view.reply_markup, undefined);
+  assert.match(view.text, /⚖️.*Суд &amp; банк/);
+  assert.doesNotMatch(view.text, /Процент|МСК|\d\d:\d\d|Крутить|Короче/);
+  assert.match(view.text, /РБК · 22 дек/);
+  assert.match(view.text, /<blockquote expandable>Один &amp; два<\/blockquote>/);
+  assert.equal(view.text.match(/<blockquote expandable>/g).length, 2);
+  assert.equal(view.text.match(/<\/blockquote>/g).length, 2);
+  const max = newsView({
+    items: Array.from({ length: 5 }, () => ({ ...item, title: 'а'.repeat(240), why: 'б'.repeat(422) })),
+  });
+  assert.ok(max.text.replace(/<[^>]*>/g, '').length < 4096);
 });
 
 test('news is shared, scoped to the group and its members and never reads a portfolio', async () => {
@@ -561,10 +546,7 @@ test('news is shared, scoped to the group and its members and never reads a port
   await app.groupMessage(msg);
   assert.equal(sent[0].message_thread_id, 7);
   assert.equal(sent[0].parse_mode, 'HTML');
-  assert.deepEqual(
-    sent[0].reply_markup.inline_keyboard.flat().map(b => b.callback_data),
-    ['news:full', 'news:spin']
-  );
+  assert.equal(sent[0].reply_markup, undefined);
   const privateMsg = { from: msg.from, chat: { type: 'private', id: 3 }, text: '/news' };
   await app.privateMessage(privateMsg);
   assert.equal(sent[0].text, sent[1].text);

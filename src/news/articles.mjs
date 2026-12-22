@@ -113,7 +113,8 @@ export function extract(host, html, title) {
 
 async function download(url, request, deadline) {
   const response = await request(url.href, {
-    redirect: 'error',
+    // A redirect on one story must not disable later stories from the publisher.
+    redirect: 'manual',
     signal: AbortSignal.any([deadline, AbortSignal.timeout(6000)]),
     headers: { 'User-Agent': 'InvestTags/1.0 (+https://github.com/Vaneshik/invest-tags)' },
   });
