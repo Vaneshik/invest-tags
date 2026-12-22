@@ -75,7 +75,12 @@ export function candles(data, market, start, end) {
     const open = price(stock ? field('open') : row[1]);
     const close = price(stock ? field('close') : row[4]);
     const volume = Number(stock ? field('volume') : row[5]);
-    if (open && close && Number.isFinite(volume) && volume > 0) out.set(time, { open, close });
+    if (!open || !close || !Number.isFinite(volume) || volume <= 0) continue;
+    const high = price(stock ? field('high') : row[2]);
+    const low = price(stock ? field('low') : row[3]);
+    // Missing extremes must not change settlement or create invented wicks.
+    const valid = low && high && low <= open && low <= close && high >= open && high >= close;
+    out.set(time, valid ? { open, high, low, close, volume } : { open, close });
   }
   return out;
 }
@@ -89,19 +94,38 @@ async function series(market, symbols, start, end, read) {
   );
 }
 
-function history(tapes, result = false, bps) {
+function history(tapes, market, result = false, bps) {
   const common = [...tapes[0].rows.keys()].filter(t => tapes.every(s => s.rows.has(t)));
   if (common.length < 2) return;
   const start = Math.min(...common),
     end = Math.max(...common) + MIN;
   const lines = tapes.map(({ ticker, rows }) => {
     const base = rows.get(start).open;
+    const pct = value => (Number(value - base) / Number(base)) * 100;
     const points = [0];
+    const bars = [];
     for (let t = start; t < end; t += MIN) {
       const bar = rows.get(t);
-      points.push(bar ? (Number(bar.close - base) / Number(base)) * 100 : null);
+      points.push(bar ? pct(bar.close) : null);
+      if (tapes.length === 1)
+        bars.push(
+          bar?.high
+            ? {
+                open: pct(bar.open),
+                high: pct(bar.high),
+                low: pct(bar.low),
+                close: pct(bar.close),
+                volume: bar.volume,
+              }
+            : null
+        );
     }
-    return { ticker, points, price: Number(rows.get(end - MIN).close) / 1e8 };
+    const line = { ticker, points, price: Number(rows.get(end - MIN).close) / 1e8 };
+    if (bars.length && bars.every((bar, i) => bar || points[i + 1] === null)) {
+      line.bars = bars;
+      line.currency = market === 'moex' ? 'RUB' : 'USDT';
+    }
+    return line;
   });
   return { lines, start, end, result, limit: bps ? bps / 100 : 0 };
 }
@@ -134,7 +158,7 @@ export async function marketRound(now, used, read = download, pick = randomInt) 
       const tapes = await series(market, symbols, last - 45 * MIN, last, read);
       const freshness = last - (stock ? 22 : 3) * MIN;
       if (tapes.some(({ rows }) => rows.size < 5 || Math.max(...rows.keys()) < freshness)) continue;
-      chart = history(tapes);
+      chart = history(tapes, market);
       if (!chart || chart.end < freshness || chart.end - chart.start < 5 * MIN) continue;
     } catch {
       continue;
@@ -197,7 +221,7 @@ export async function marketResult(q, now, read = download) {
     returns.push({ ticker, open, close });
   }
   const sources = tapes.map(t => ({ text: t.ticker, url: t.url }));
-  const chart = history(tapes, true, q.bps);
+  const chart = history(tapes, q.market, true, q.bps);
   const proof = returns.map(r => names[r.ticker] + ' ' + change(r.open, r.close)).join('  ·  ');
   if (q.mode === 'race') {
     // Compare exact ratios before rounding anything for Telegram.

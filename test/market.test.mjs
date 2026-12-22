@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { questions, resolveQuestion } from '../src/quiz/questions.mjs';
 import { award, standings } from '../src/quiz/score.mjs';
 import { pollBody, result } from '../src/quiz/views.mjs';
+import { chartImage } from '../src/quiz/chart.mjs';
 
 const minute = 60000;
 const day = Date.parse('2026-12-22T13:00:00+03:00');
@@ -69,6 +70,55 @@ test('night, stale MOEX and outages use fresh spot data only; no fallback trivia
     assert.equal(q.market, 'spot');
   }
   assert.equal(await draw(night, [], url => (url.includes('cbr.ru') ? '' : [])), undefined);
+});
+
+test('MOEX chart uses named OHLC fields and retains missing minutes on the time axis', async () => {
+  const data = tape(day - 35 * minute, true, () => 101);
+  data.candles.columns.push('low', 'high');
+  for (const row of data.candles.data) row.push(98, 103);
+  data.candles.data.splice(4, 1);
+  const q = await draw(day, [], () => data);
+  const saved = JSON.parse(JSON.stringify(q.chart));
+  const line = saved.lines[0];
+  assert.equal(line.currency, 'RUB');
+  assert.equal(line.bars.length, 30);
+  assert.equal(line.bars[4], null);
+  assert.deepEqual(line.bars[0], { open: 0, high: 3, low: -2, close: 1, volume: 5 });
+  const image = chartImage(saved);
+  assert.equal(image.readUInt32BE(20), 556);
+  line.bars[0].high = 2;
+  assert.notDeepEqual(image, chartImage(saved));
+  data.candles.data[0].pop();
+  const fallback = await draw(day, [], () => data);
+  assert.equal(fallback.chart.lines[0].bars, undefined);
+  assert.equal(chartImage(fallback.chart).readUInt32BE(20), 462);
+});
+
+test('spot wicks appear on the chart but only minute closes settle the first touch', async () => {
+  const q = await draw(night, ['market-race-BTC-ETH-SOL-0']);
+  const bars = tape(q.start, false, i => (i === 6 ? 99 : 100));
+  for (const bar of bars) {
+    bar[2] = '101.00000000';
+    bar[3] = '98.00000000';
+    bar[5] = '14.75';
+  }
+  const fact = await resolveQuestion(q, q.check, () => bars);
+  assert.equal(fact.win, 0);
+  assert.equal(fact.chart.hit, 7);
+  const line = fact.chart.lines[0];
+  assert.equal(line.currency, 'USDT');
+  assert.deepEqual(line.bars[6], { open: 0, high: 1, low: -2, close: -1, volume: 14.75 });
+  assert.equal(chartImage(fact.chart).readUInt32BE(20), 556);
+  const race = await draw(night, ['market-move-BNB-0'], () =>
+    bars.map((r, i) => [
+      night - 30 * minute + i * minute,
+      ...r.slice(1, 6),
+      night - 29 * minute + i * minute - 1,
+    ])
+  );
+  assert.equal(race.chart.lines.length, 3);
+  assert.ok(race.chart.lines.every(l => !l.bars));
+  assert.equal(chartImage(race.chart).readUInt32BE(20), 462);
 });
 
 test('first touch uses minute closes, includes boundary and refuses gaps before a hit', async () => {
