@@ -95,6 +95,16 @@ test('OpenAI receives only public fields, cannot invent IDs, numbers, links or m
   }
 });
 
+test('a repeated headline is kept as a link without a redundant AI explanation', async () => {
+  const items = shortlist(feed(row), now);
+  const [picked] = await summarize(items, 'test-key', async () =>
+    reply([{ id: 0, why: 'Акционеры утвердили дивиденды.' }])
+  );
+  assert.equal(picked.why, '');
+  assert.equal(picked.title, row.title);
+  assert.doesNotMatch(render([picked], now), /ИИ ·/);
+});
+
 test('one shared digest, no key needed, persist the limit even on failure and restart', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'invest-news-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
