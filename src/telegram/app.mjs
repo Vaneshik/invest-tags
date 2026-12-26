@@ -1,6 +1,7 @@
 import { messenger } from './emoji.mjs';
 import { accountAwards, accountBadges } from '../portfolio/badges.mjs';
-import { tag, needsUpdate } from '../portfolio/returns.mjs';
+import { tag, needsUpdate, calculatedAt, MAX_AGE, DAY } from '../portfolio/returns.mjs';
+import { AccessError, ServiceError } from '../transport.mjs';
 import { confirmConnection, statusText, incomeText, removalMenu, tokenMenu } from './messages.mjs';
 import {
   LinkError,
@@ -26,18 +27,32 @@ function reportable(data) {
     !data.paused &&
     !data.recalculate &&
     !data.removing &&
-    Date.now() - last.time < 26 * 3600000
+    Date.now() - calculatedAt(data) < MAX_AGE
   );
 }
 
 function publicReturns(data) {
   if (!reportable(data) || !data.twr.some(Number.isFinite)) return [];
-  return [30, 365].map((days, i) => {
+  const lines = [30, 365].map((days, i) => {
     const v = data.twr[i];
     const value = Number.isFinite(v) ? (v > 0 ? '+' : '') + v.toFixed(2) + '%' : '—';
     const icon = !Number.isFinite(v) ? null : Number(v.toFixed(2)) === 0 ? '➡️' : v > 0 ? '📈' : '📉';
     return [icon, days + ' дней — ' + value];
   });
+  if (data.asOf)
+    lines.push([
+      null,
+      'На ' +
+        new Date(data.asOf).toLocaleString('ru-RU', {
+          timeZone: 'Europe/Moscow',
+          day: 'numeric',
+          month: 'short',
+          hour: '2-digit',
+          minute: '2-digit',
+        }) +
+        ' МСК',
+    ]);
+  return lines;
 }
 
 function awardRevision(data) {
@@ -221,9 +236,18 @@ export function createApp({
   async function saveCheck(id, old, resolved, manual = false) {
     const data = await calculate(old, resolved);
     data.version = old.version ?? 0;
+    const same = JSON.stringify(old.ids) === JSON.stringify(data.ids);
+    if (same && !data.paused && !data.issue) {
+      const last = old.issue ?? old.lastIssue;
+      if (last && Date.now() - last.time < DAY) data.lastIssue = last;
+    }
     // Keep consent with the encrypted portfolio. /info only reads the last verified badge keys.
-    if (old.infoBadges?.enabled === true && JSON.stringify(old.ids) === JSON.stringify(data.ids)) {
-      const current = reportable(data) ? await financialAwards(data, resolved) : { earned: [] };
+    if (old.infoBadges?.enabled === true && same) {
+      const current = data.asOf
+        ? old.infoBadges
+        : reportable(data)
+          ? await financialAwards(data, resolved)
+          : { earned: [] };
       data.infoBadges = { enabled: true, ...current };
     }
     data.checked = Date.now();
@@ -241,7 +265,34 @@ export function createApp({
 
   // The per-user lock also covers simultaneous requests from the group and private chat.
   async function recalculate(id, data, manual = false) {
-    return saveCheck(id, data, await refresh(id, data), manual);
+    let resolved;
+    try {
+      resolved = await refresh(id, data);
+      return await saveCheck(id, data, resolved, manual);
+    } catch (e) {
+      if (e instanceof AccessError && resolved)
+        return saveCheck(id, data, { ...resolved, missing: resolved.ids }, manual);
+      // Only a transient broker failure can reuse a previous report.
+      // Never restore data on a rejected token, edited account set or failed write.
+      if (
+        !(e instanceof ServiceError) ||
+        ![0, 408, 429, 500, 502, 503, 504].includes(e.status) ||
+        (resolved && JSON.stringify(resolved.ids) !== JSON.stringify(data.ids)) ||
+        !reportable(data) ||
+        !data.twr.some(Number.isFinite)
+      )
+        throw e;
+      const checked = Date.now();
+      const previous = {
+        ...data,
+        asOf: calculatedAt(data),
+        checked,
+        issue: { stage: 'bank', time: checked, status: e.status },
+      };
+      if (manual) previous.manualAt = checked;
+      db.put(id, previous);
+      return previous;
+    }
   }
 
   async function checkedProfit(id, data, refreshNow = true) {
@@ -423,8 +474,8 @@ export function createApp({
       if (data.paused) lines.push([null, 'Проверь доступ к счетам · /tokens']);
       else if (!reportable(data) || !data.twr.some(Number.isFinite))
         lines.push([null, 'Нет свежих процентов · /profit']);
-      else {
-        const updated = new Date(data.history.at(-1).time).toLocaleString('ru-RU', {
+      else if (!data.asOf) {
+        const updated = new Date(calculatedAt(data)).toLocaleString('ru-RU', {
           timeZone: 'Europe/Moscow',
           day: 'numeric',
           month: 'short',

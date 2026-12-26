@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AccessError } from '../src/transport.mjs';
+import { AccessError, ServiceError } from '../src/transport.mjs';
 import { DAY, measure, tag, needsUpdate } from '../src/portfolio/returns.mjs';
 import { reconstruct } from '../src/portfolio/history.mjs';
 import { statusText, receipt } from '../src/telegram/messages.mjs';
@@ -8,6 +8,7 @@ import { statusText, receipt } from '../src/telegram/messages.mjs';
 const money = units => ({ units: String(units), nano: 0, currency: 'rub' });
 const asset = (instrumentType, quantity, price) => ({
   instrumentType,
+  ticker: 'TEST',
   instrumentUid: instrumentType,
   quantity: money(quantity),
   currentPrice: money(price),
@@ -109,6 +110,75 @@ test('a missing quote cannot mask a simultaneous access error for bond interest'
     return { candles: body.instrumentId === 'share' ? [] : [candle('2026-11-12', 90)] };
   };
   await assert.rejects(reconstruct(call, [portfolio], [], at), AccessError);
+});
+
+test('encrypted-profile marks survive restarts, refresh after a day and never cross accounts', async t => {
+  let now = at;
+  t.mock.method(Date, 'now', () => now);
+  const candles = Array.from({ length: 400 }, (_, i) =>
+    candle(new Date(at - i * DAY).toISOString().slice(0, 10), 90)
+  );
+  const accruedInterests = candles.map(({ time }) => ({ date: time, nominal: money(1000), value: money(5) }));
+  let requests = 0,
+    failure;
+  const call = async method => {
+    if (method === 'GetPortfolio')
+      return { positions: [asset('bond', 1, 995)], totalAmountPortfolio: money(995) };
+    if (method === 'GetOperationsByCursor') return { items: [], hasNext: false };
+    requests++;
+    if (failure === 'access') throw new AccessError();
+    if (failure === method) throw new ServiceError(503);
+    if (method === 'GetCandles') return { candles };
+    if (failure === 'nominal')
+      return { accruedInterests: accruedInterests.map(x => ({ ...x, nominal: undefined })) };
+    if (failure === 'empty') return { accruedInterests: [] };
+    return { accruedInterests };
+  };
+  const first = JSON.parse(JSON.stringify(await measure(call, {}, ['a'])));
+  assert.ok(first.marks);
+  assert.deepEqual(first.profits, [90, 90]);
+  assert.equal(requests, 4);
+  now += 60_000;
+  failure = 'GetAccruedInterests';
+  const warm = await measure(call, first, ['a']);
+  assert.equal(requests, 4);
+  assert.deepEqual(warm.twr, first.twr);
+  assert.equal(warm.issue, undefined);
+  const other = await measure(call, first, ['b']);
+  assert.deepEqual(other.twr, [null, null]);
+  assert.equal(other.asOf, undefined);
+  assert.equal(other.marks, undefined);
+  now = at + DAY;
+  const stale = await measure(call, warm, ['a']);
+  assert.equal(stale.asOf, at + 60_000);
+  assert.equal(stale.history.at(-1).time, now);
+  assert.deepEqual(stale.twr, first.twr);
+  assert.equal(stale.issue.stage, 'interest');
+  assert.match(statusText(stale), /TEST · нет НКД за .*HTTP 503/);
+  assert.doesNotMatch(JSON.stringify(receipt(stale)), /TEST|НКД|503/);
+  now += 60000;
+  for (const [mode, stage] of [
+    ['GetCandles', 'close'],
+    ['nominal', 'nominal'],
+    ['empty', 'interest'],
+  ]) {
+    failure = mode;
+    const retry = await measure(call, stale, ['a']);
+    assert.equal(retry.issue.stage, stage);
+    assert.equal(retry.asOf, stale.asOf);
+  }
+  failure = 'access';
+  await assert.rejects(measure(call, stale, ['a']), AccessError);
+  now += 2 * 3600000;
+  failure = 'GetCandles';
+  const expired = await measure(call, stale, ['a']);
+  assert.equal(expired.asOf, undefined);
+  assert.deepEqual(expired.twr, [null, null]);
+  failure = undefined;
+  const restored = await measure(call, stale, ['a']);
+  assert.equal(restored.asOf, undefined);
+  assert.equal(restored.issue, undefined);
+  assert.ok(restored.twr.every(Number.isFinite));
 });
 
 test('a previous close still uses the bond accrual of the valuation date in Moscow', async () => {

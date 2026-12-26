@@ -1,14 +1,18 @@
 import { dailyReturns, priceHistory } from './daily.mjs';
 import { historyAwards } from './badges.mjs';
 import { reconstruct } from './history.mjs';
+import { marketMarks } from './marks.mjs';
 import { AccessError } from '../transport.mjs';
 
 export const DAY = 86400000;
 export const day = t => Math.floor((t + 3 * 3600000) / DAY);
 export const REFRESH_MS = 15 * 60_000;
+export const MAX_AGE = 26 * 3600000;
+export const calculatedAt = data => data.asOf ?? data.history.at(-1)?.time;
 export function needsUpdate(data, now) {
   if (data.recalculate) return true;
   if (data.paused) return now - (data.checked ?? 0) >= REFRESH_MS;
+  if (data.asOf) return now - data.checked >= REFRESH_MS || now - data.asOf >= MAX_AGE;
   if (data.returns && (!Array.isArray(data.twr) || !Array.isArray(data.dailySum))) return true;
   if (data.reasons?.includes('currency') && !data.fxChecked) return true;
   if (!data.estimated || !data.profits || (!data.reasons && data.returns?.includes(null))) return true; // one-time upgrade of pre-backfill records
@@ -194,6 +198,23 @@ export function rebaseHistory(prior, ids) {
     });
 }
 
+async function identifyIssue(call, portfolios, detail, time) {
+  const { uid, at, stage, status } = detail;
+  const issue = { time, at, stage, status };
+  if (!uid) return issue;
+  let ticker = portfolios.flatMap(p => p.positions).find(p => p.instrumentUid === uid)?.ticker;
+  if (!ticker) {
+    try {
+      const { instrument } = await call('GetInstrumentBy', { idType: 'INSTRUMENT_ID_TYPE_UID', id: uid });
+      if (instrument?.uid === uid) ticker = instrument.ticker;
+    } catch (e) {
+      if (e instanceof AccessError) throw e;
+    }
+  }
+  if (typeof ticker === 'string' && /^[A-Za-z0-9._-]{1,24}$/.test(ticker)) issue.ticker = ticker;
+  return issue;
+}
+
 export async function measure(call, old, verifiedIds) {
   const ids = verifiedIds ?? (await accounts(call));
   const portfolios = [];
@@ -213,6 +234,10 @@ export async function measure(call, old, verifiedIds) {
     Array.from({ length: n + 1 }, (_, k) => (k === n ? end : byDay.get(today - n + k)))
   );
   const missing = targets.filter((_, i) => !reasons[i] && series[i].some(s => !s));
+  const same = JSON.stringify(old.ids) === JSON.stringify(ids);
+  const marks = marketMarks(same ? old.marks : undefined, end.time);
+  const gaps = [];
+  let issue;
   if (missing.length && portfolios.every(p => Array.isArray(p.positions))) {
     try {
       const ledger = [];
@@ -228,20 +253,23 @@ export async function measure(call, old, verifiedIds) {
           if (series[i][k]) continue;
           const time = k === 0 ? targets[i] : (today - n + k + 1) * DAY - 3 * 3600000 - 1;
           if (!reconstructed.has(time)) {
-            let reason;
+            let reason, detail;
             const value = await reconstruct(
               prices,
               portfolios,
               ledger,
               time,
-              code => {
+              (code, failure) => {
                 reason = code;
+                detail = failure;
               },
-              aliases
+              aliases,
+              marks
             );
-            reconstructed.set(time, { value, reason });
+            reconstructed.set(time, { value, reason, detail });
           }
-          const { value, reason } = reconstructed.get(time);
+          const { value, reason, detail } = reconstructed.get(time);
+          if (detail) gaps[i] ??= detail;
           if (value != null) {
             series[i][k] = { time, value };
             if (k === 0) {
@@ -254,20 +282,25 @@ export async function measure(call, old, verifiedIds) {
           }
         }
       }
+      const detail = gaps.find(Boolean);
+      if (detail) issue = await identifyIssue(prices, portfolios, detail, end.time);
     } catch (e) {
       if (e instanceof AccessError) throw e;
+      issue = { stage: 'operations', time: end.time, status: e.status };
+      for (const [i, points] of series.entries()) if (!reasons[i] && points.some(p => !p)) gaps[i] = issue;
       console.warn('История операций недоступна.');
     }
   }
   const daily = series.map(points => dailyReturns(points, ops));
-  const since =
-    old?.ids?.join(',') === ids.join(',') ? (old.trackingSince ?? history[0]?.time ?? end.time) : end.time;
+  const since = same ? (old.trackingSince ?? history[0]?.time ?? end.time) : end.time;
   const results = starts.map(s => performanceFor(s, end, ops));
   const returns = results.map(r => r?.percent ?? null);
   const profits = results.map(r => r?.profit ?? null);
-  return {
+  const result = {
     ids,
     history: [...history, end],
+    marks: marks.pack(),
+    issue,
     trackingSince: since,
     historyAwards: historyAwards([...history.filter(p => p.time >= since), end], ops),
     fullPeriod: series.map(
@@ -284,6 +317,28 @@ export async function measure(call, old, verifiedIds) {
     ),
     estimated: estimated.map((x, i) => x && profits[i] != null),
   };
+  // Keep the entire report on one timestamp. New observed balances still
+  // belong in history, even when a historical quote failed this time.
+  if (same && !old.paused && !old.recalculate && old.twr && issue) {
+    const lost = windows.map((_, i) => Number.isFinite(old.twr[i]) && result.twr[i] == null);
+    const asOf = calculatedAt(old);
+    if (lost.some(Boolean) && lost.every((v, i) => !v || gaps[i]) && end.time - asOf < MAX_AGE) {
+      result.asOf = asOf;
+      for (const key of [
+        'twr',
+        'returns',
+        'profits',
+        'dailySum',
+        'dailyFrom',
+        'estimated',
+        'fullPeriod',
+        'historyAwards',
+        'reasons',
+      ])
+        result[key] = old[key];
+    }
+  }
+  return result;
 }
 
 export function tag(returns) {

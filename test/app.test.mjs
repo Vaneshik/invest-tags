@@ -6,7 +6,7 @@ import { vault } from '../src/storage/vault.mjs';
 import { createApp } from '../src/telegram/app.mjs';
 import { commands, registerMenu, privateCommandMenu } from '../src/telegram/menu.mjs';
 import { DAY } from '../src/portfolio/returns.mjs';
-import { AccessError } from '../src/transport.mjs';
+import { AccessError, ServiceError } from '../src/transport.mjs';
 import { web } from '../src/web/server.mjs';
 import { validateBatch } from '../src/portfolio/connections.mjs';
 import { tokenMenu } from '../src/telegram/messages.mjs';
@@ -55,6 +55,7 @@ function fixture(t, emoji, gameProfile) {
     messages.push(params);
   };
   const makeClient = token => async (method, body) => {
+    if (unavailable.has(method)) throw new ServiceError(503);
     if (offline.has(token)) throw new Error('offline');
     if (invalid.has(token)) throw new AccessError();
     const ids = scope.get(token) ?? [];
@@ -646,6 +647,67 @@ test('private profit bypasses the timer and preserves the last snapshot on bank 
   await f.command('/profit');
   assert.match(f.last().text, /Не удалось обновить/);
   assert.deepEqual(f.db.get(f.id), old);
+});
+
+test('a broker outage keeps the last report with its original timestamp and a private diagnosis', async t => {
+  let now = Date.parse('2026-12-20T08:00:00Z');
+  t.mock.method(Date, 'now', () => now);
+  const f = fixture(t);
+  await f.submit([A]);
+  const first = f.db.get(f.id);
+  const group = text =>
+    f.app.groupMessage({ text, chat: { type: 'group', id: -123 }, from: { id: f.id }, message_id: 7 });
+  f.unavailable.add('GetPortfolio');
+  now += 16 * 60000;
+  await f.app.update(f.id);
+  const failed = f.db.get(f.id);
+  assert.equal(failed.asOf, first.history[0].time);
+  assert.equal(f.member.tag, first.published);
+  await f.command('/status');
+  assert.match(f.last().text, /Расчёт на .*11:00:00/);
+  assert.match(f.last().text, /HTTP 503/);
+  failed.issue.ticker = 'SECRET123';
+  failed.issue.stage = 'interest';
+  f.db.put(f.id, failed);
+  await f.command('/status');
+  assert.match(f.last().text, /SECRET123 · нет НКД/);
+  await group('/info');
+  assert.match(f.last().text, /11:00 МСК/);
+  assert.doesNotMatch(f.last().text, /SECRET123|НКД|503|₽/);
+  await group('/profit');
+  assert.match(f.last().text, /\+10\.00%/);
+  assert.doesNotMatch(f.last().text, /SECRET123|НКД|503|₽/);
+  assert.equal(f.db.get(f.id).asOf, first.history[0].time);
+  now += 16 * 60000;
+  f.unavailable.clear();
+  await f.app.update(f.id);
+  await f.command('/status');
+  assert.match(f.last().text, /Расчёт восстановлен.*503/);
+  assert.equal(f.db.get(f.id).asOf, undefined);
+  now += DAY;
+  await f.command('/status');
+  assert.doesNotMatch(f.last().text, /503/);
+});
+
+test('broker downtime cannot extend a stale tag or mask revoked access', async t => {
+  let now = Date.parse('2026-12-20T08:00:00Z');
+  t.mock.method(Date, 'now', () => now);
+  const f = fixture(t);
+  await f.submit([A]);
+  f.unavailable.add('GetAccounts');
+  now += 25 * 3600000;
+  await f.app.update(f.id);
+  assert.ok(f.member.tag);
+  now += 3600000;
+  await f.app.update(f.id);
+  assert.equal(f.member.tag, '');
+  f.unavailable.clear();
+  await f.app.update(f.id);
+  assert.ok(f.member.tag);
+  f.invalid.add(A);
+  await f.command('/profit');
+  assert.equal(f.member.tag, '');
+  assert.equal(f.db.get(f.id).paused, true);
 });
 
 test('menu override is private, retries transient failures and skips repeat writes', async () => {

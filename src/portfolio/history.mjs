@@ -185,18 +185,48 @@ async function reconcileShares(call, positions, aliases) {
 
 class EmptyHistory extends Error {}
 
-async function closingPrice(call, { uid, type }, at) {
+function priceFailure(stage, error) {
+  if (error instanceof AccessError) throw error;
+  const failure = new Error(stage);
+  failure.stage = stage;
+  if (Number.isInteger(error?.status)) failure.status = error.status;
+  return failure;
+}
+
+async function fetchRows(call, method, params, stage) {
+  try {
+    return await call(method, params);
+  } catch (error) {
+    throw priceFailure(stage, error);
+  }
+}
+
+async function closingPrice(call, { uid, type }, at, marks) {
   const date = new Date(at + 3 * 3600000).toISOString().slice(0, 10);
   const midnight = Date.parse(date + 'T00:00:00Z');
   // The Moscow date rolls over three hours before its UTC candle timestamp.
   const cutoff = Math.min(at, midnight);
+  // Never reuse a close across the Moscow/UTC boundary. For bonds the
+  // coupon and principal must also belong to the exact valuation date.
+  const key = JSON.stringify([uid, type, midnight, cutoff]);
+  const saved = marks?.get(key);
+  if (saved) return saved;
+  const remember = (...mark) => {
+    marks?.put(key, mark);
+    return mark;
+  };
   const earliest = midnight - (type === 'currency' ? 31 : 10) * DAY;
   const range = {
     instrumentId: uid,
     from: new Date(earliest).toISOString(),
     to: new Date(midnight + DAY - 1).toISOString(),
   };
-  const { candles } = await call('GetCandles', { ...range, interval: 'CANDLE_INTERVAL_DAY' });
+  const { candles } = await fetchRows(
+    call,
+    'GetCandles',
+    { ...range, interval: 'CANDLE_INTERVAL_DAY' },
+    'close'
+  );
   if (Array.isArray(candles) && !candles.length) throw new EmptyHistory();
   const completed = candles
     .filter(c => c.isComplete && Date.parse(c.time) <= cutoff && Date.parse(c.time) >= earliest)
@@ -210,39 +240,62 @@ async function closingPrice(call, { uid, type }, at) {
       }
     });
     if (!rates.length) throw new Error('FX');
-    if (Date.parse(rates[0].time) >= midnight - 10 * DAY) return number(rates[0].close);
+    if (Date.parse(rates[0].time) >= midnight - 10 * DAY) return remember(number(rates[0].close));
     // Thinly traded pairs: smooth stale prices using only preceding sessions.
     const recent = rates.slice(0, 5);
-    return recent.reduce((sum, c) => sum + number(c.close), 0) / recent.length;
+    return remember(recent.reduce((sum, c) => sum + number(c.close), 0) / recent.length);
   }
   const price = number(completed[0]?.close);
   if (!(price > 0)) throw new Error('Price');
-  if (type !== 'bond') return price;
-  const { accruedInterests } = await call('GetAccruedInterests', range);
-  const interest = accruedInterests.find(x => x.date.slice(0, 10) === date);
-  const nominal = number(interest?.nominal);
-  if (!(nominal > 0)) throw new Error('Nominal');
-  return (price * nominal) / 100 + number(interest.value);
+  if (type !== 'bond') return remember(price);
+  const response = await fetchRows(call, 'GetAccruedInterests', range, 'interest');
+  const rows = response?.accruedInterests;
+  const interest =
+    Array.isArray(rows) && rows.find(x => typeof x?.date === 'string' && x.date.slice(0, 10) === date);
+  if (!interest) throw priceFailure('interest');
+  let nominal;
+  try {
+    nominal = number(interest.nominal);
+    if (!(nominal > 0 && Number.isFinite(nominal))) throw new Error();
+  } catch {
+    throw priceFailure('nominal');
+  }
+  try {
+    return remember(price, nominal, number(interest.value));
+  } catch {
+    throw priceFailure('interest');
+  }
 }
 
-async function positionPrice(call, position, at) {
+async function positionPrice(call, position, at, marks) {
   let keepZero = position.zeroMark && ['share', 'etf'].includes(position.type);
+  let failure;
   for (const uid of [position.uid, ...position.alternatives]) {
     try {
-      return await closingPrice(call, { uid, type: position.type }, at);
+      const [price, nominal, accrued] = await closingPrice(call, { uid, type: position.type }, at, marks);
+      return position.type === 'bond' ? (price * nominal) / 100 + accrued : price;
     } catch (error) {
       if (error instanceof AccessError) throw error;
+      failure ??= error;
       if (!(error instanceof EmptyHistory)) keepZero = false;
     }
   }
   // Keep the broker's zero mark only for unchanged units and empty price history.
   if (keepZero) return 0;
-  throw new Error('No historical price');
+  throw failure;
 }
 
-export async function reconstruct(call, portfolios, ledger, at, report = () => {}, aliases = new Map()) {
-  const fail = code => {
-    report(code);
+export async function reconstruct(
+  call,
+  portfolios,
+  ledger,
+  at,
+  report = () => {},
+  aliases = new Map(),
+  marks
+) {
+  const fail = (code, detail) => {
+    report(code, detail);
     return null;
   };
   let state;
@@ -270,13 +323,14 @@ export async function reconstruct(call, portfolios, ledger, at, report = () => {
   for (let i = 0; i < positions.length; i += 4) {
     const chunk = positions.slice(i, i + 4);
     // A missing quote must not hide a concurrent authorization failure.
-    const prices = await Promise.allSettled(chunk.map(p => positionPrice(call, p, at)));
+    const prices = await Promise.allSettled(chunk.map(p => positionPrice(call, p, at, marks)));
     const denied = prices.find(p => p.status === 'rejected' && p.reason instanceof AccessError);
     if (denied) throw denied.reason;
     for (const [j, price] of prices.entries()) {
       if (price.status === 'rejected') {
-        if (chunk[j].type === 'currency') return fail('currency');
-        return fail(chunk[j].type === 'bond' ? 'bond' : 'quote');
+        const { type, uid } = chunk[j];
+        const code = type === 'currency' ? 'currency' : type === 'bond' ? 'bond' : 'quote';
+        return fail(code, { uid, at, stage: price.reason?.stage ?? 'close', status: price.reason?.status });
       }
       total += chunk[j].quantity * price.value;
     }

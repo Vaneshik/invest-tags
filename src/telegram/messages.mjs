@@ -1,4 +1,4 @@
-import { DAY, day } from '../portfolio/returns.mjs';
+import { DAY, day, calculatedAt } from '../portfolio/returns.mjs';
 
 const moscow = { timeZone: 'Europe/Moscow' };
 const date = t => new Date(t).toLocaleDateString('ru-RU', moscow);
@@ -22,7 +22,7 @@ export function receipt(data) {
   const last = data.history.at(-1);
   return {
     ...counts(data),
-    stamp: last ? stamp(last.time) : '',
+    stamp: last ? stamp(calculatedAt(data)) : '',
     paused: !!data.paused,
     tag: data.published || '',
     tagPending: !!data.tagPending,
@@ -102,6 +102,28 @@ const missingReason = {
   capital: 'нет положительной базы для расчёта процента',
 };
 
+function diagnostic(data) {
+  const issue = data.issue ?? data.lastIssue;
+  if (!issue || (!data.issue && Date.now() - issue.time >= DAY)) return [];
+  const reason = {
+    close: 'нет цены закрытия',
+    nominal: 'нет номинала облигации',
+    interest: 'нет НКД',
+    operations: 'нет истории операций',
+    bank: 'не удалось получить данные Т‑Банка',
+  }[issue.stage];
+  if (!reason) return [];
+  const detail = [
+    issue.ticker,
+    reason + (issue.at ? ' за ' + date(issue.at) : ''),
+    issue.status === 0 ? 'ошибка связи' : issue.status ? 'HTTP ' + issue.status : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const note = data.issue ? 'Сбой' : 'Расчёт восстановлен. Прошлый сбой';
+  return [note + ' ' + stamp(issue.time) + ' — ' + detail];
+}
+
 export function statusText(data) {
   const intro = summary(data);
   if (data.paused)
@@ -139,7 +161,10 @@ export function statusText(data) {
   });
   return [
     ...intro,
-    'Последний снимок — ' + stamp(last.time),
+    data.asOf
+      ? 'Не удалось обновить. Расчёт на ' + stamp(data.asOf)
+      : 'Последний снимок — ' + stamp(last.time),
+    ...diagnostic(data),
     '',
     values.join('\n\n'),
     '',
