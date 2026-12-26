@@ -49,6 +49,18 @@ const held = [
   'Саша · Двойной плюс',
   'я в сбере',
   'мы в GAZP',
+  'я в Лукойле и металлургах',
+  'ты слышала я теперь в Яндексе',
+  'мы уже давно в энергетиках',
+  'вес газика у меня половина',
+  'скинул ГАЗП',
+  'сегодня скинула всё что было в Сбере',
+  'в чат скинул как слил все акции',
+  'скинул мем, а потом скинул Сбер',
+  'скинул скрин в чат, у меня яндекс',
+  'хомяк купил на хаях Сбер',
+  'я хомяк купил на хаях',
+  'про хомяка, который купил на хаях, я продал на дне',
   'SBER 120',
   'Яндекс 3',
   'прилетели дивы',
@@ -101,6 +113,25 @@ test('personal trades stay local in direct questions, reply memes, manual quotes
   assert.equal(out.length, held.length * 3);
 });
 
+test('cartoon memes can use a trade verb only in a stockless fictional setup', async () => {
+  const { calls, ask } = simulator();
+  for (const question of [
+    'про то как хомяк купил на хаях',
+    'про утку, которая продала на дне',
+    'хомяк взял в руки ножницы',
+  ]) {
+    await ask('Луна, мем ' + question);
+    assert.equal(calls.at(-1)?.text.format.name, 'vt_meme');
+    assert.deepEqual(JSON.parse(calls.at(-1).input), { question });
+  }
+  await ask('Луна, мем про хомяка, который купил на хаях Сбер');
+  await ask('Луна, мем про то как я купил на хаях');
+  await ask('Луна, мем хомяк купил на хаях', {
+    reply_to_message: { from: { id: 33 }, chat, text: 'у меня Сбер', message_id: 14 },
+  });
+  assert.equal(calls.length, 3);
+});
+
 test('pasting real-format reports, receipts and financial badges into a question never reaches the model', async () => {
   const data = {
     ids: ['PRIVATE_ACCOUNT'],
@@ -145,6 +176,9 @@ test('generic questions, market slang and ordinary jokes remain usable', async (
     'вечерка до 23:50?',
     'рынок за 30 минут уже 3 раза развернулся',
     'хомяк опять вышел из парикмахерской?',
+    'я в чат скинул мем про хомяка',
+    'скинула скрин свечи в чат',
+    'я в шоке от этой свечи',
     'расскажи про Мосбиржу',
     'когда свеча закрывается?',
     'а что хомяк говорит сразу после стрижки?',

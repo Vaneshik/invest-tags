@@ -145,6 +145,31 @@ test('a spontaneous text keeps silent delivery and uses the selected local emoji
   assert.deepEqual(body.entities, [{ type: 'custom_emoji', offset: 0, length: 2, custom_emoji_id: '9182' }]);
 });
 
+test('sharing a chart can lead to banter, sharing a position in the same scene cannot', async t => {
+  const f = fixture(t);
+  const scene = [
+    'сейчас ракета будет',
+    'снимай скрин зелёной свечи',
+    'готово даже в чат скинул',
+    'ахах а свеча уже красная',
+  ];
+  for (const trade of ['в чат скинул как продал всё', 'я в Лукойле и металлургах', 'скинул ГАЗП']) {
+    f.burst([scene[0], scene[1], trade, scene[3]]);
+    await f.tick();
+    assert.equal(f.calls.length, 0, trade);
+    f.bot.clear();
+  }
+  f.answer = { ...witty, punch: 'скрин ещё зелёный, торгуйте им' };
+  f.burst(scene);
+  await f.tick();
+  assert.equal(f.calls.length, 1);
+  assert.deepEqual(
+    JSON.parse(f.calls[0].input).lines.map(l => l.text),
+    scene
+  );
+  assert.equal(f.out.length, 1);
+});
+
 test('passive listening must be configured separately from direct questions', async t => {
   const f = fixture(t, { manual: true });
   f.burst();
