@@ -110,6 +110,7 @@ test('spontaneous replies wait for an actual pause and share only four text frag
   const [call] = f.calls;
   assert.equal(call.store, false);
   assert.equal(call.text.format.name, 'vt_aside');
+  assert.equal(call.max_output_tokens, 520);
   assert.deepEqual(JSON.parse(call.input), {
     lines: [...conversation.slice(1), 'жду еще и абонемент'].map((text, i) => ({
       text,
@@ -507,6 +508,11 @@ test('manual meme on a reply sends a PNG, its follow-up uses only generated capt
   assert.ok(f.say('луна вкинь мем', 1, { reply_to_message: peer }));
   await f.bot.drain();
   assert.equal(f.calls[0].text.format.name, 'vt_meme');
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0].store, false);
+  assert.equal(f.calls[0].max_output_tokens, 720);
+  assert.equal(f.calls[0].reasoning.effort, 'low');
+  assert.equal(f.calls[0].instructions.includes(peer.text), false);
   assert.deepEqual(JSON.parse(f.calls[0].input), { context: peer.text });
   assert.equal(f.out.at(-1).op, 'sendPhoto');
   const reply = {
