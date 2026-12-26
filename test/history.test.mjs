@@ -38,6 +38,45 @@ test('reverse trades, coupon, dividend, tax, fee and funding. Use prior close, n
   assert.equal(await reconstruct(call, book, ledger, at), 250);
 });
 
+test('a one-kopeck residual after withdrawal does not break annual TWR on reinvestment', async t => {
+  t.mock.method(Date, 'now', () => at);
+  const portfolio = { positions: [cash(100)], totalAmountPortfolio: money(100) };
+  const items = [
+    {
+      type: 'OPERATION_TYPE_INPUT',
+      date: new Date(at - 100 * DAY),
+      payment: { ...money(100), nano: 10000000 },
+    },
+    { type: 'OPERATION_TYPE_OUTPUT', date: new Date(at - 200 * DAY), payment: money(-200) },
+  ];
+  const call = async method => {
+    if (method === 'GetPortfolio') return portfolio;
+    assert.equal(method, 'GetOperationsByCursor');
+    return { items, hasNext: false };
+  };
+  const data = await measure(call, {}, ['a']);
+  assert.equal(data.twr[0], 0);
+  assert.ok(Number.isFinite(data.twr[1]));
+  assert.ok(Math.abs(data.twr[1] - ((200 / 199.99) * (100 / 100.01) - 1) * 100) < 1e-10);
+  assert.ok(Number.isFinite(data.dailySum[1]));
+});
+
+test('the negative balance limit stays at one kopeck, even after large offsetting payments', async () => {
+  const empty = [{ positions: [], totalAmountPortfolio: money(0) }];
+  const balance = nano =>
+    reconstruct(
+      assert.fail,
+      empty,
+      [
+        { kind: 'INPUT', time: at + 2, payment: { ...money(100000000), nano } },
+        { kind: 'OUTPUT', time: at + 1, payment: money(-100000000) },
+      ],
+      at
+    );
+  assert.equal(await balance(10000000), 0);
+  assert.equal(await balance(10000001), null);
+});
+
 test('before midnight UTC use the last available close within ten Moscow dates', async () => {
   const early = Date.parse('2026-11-12T00:10:00+03:00');
   const next = candle('2026-11-12T00:00:00Z', 110);

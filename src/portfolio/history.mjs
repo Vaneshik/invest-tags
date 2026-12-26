@@ -42,19 +42,28 @@ const cashOnly = new Set([
   'TAX_CORRECTION_PROGRESSIVE',
 ]);
 
-function number(x) {
+function checkQuotation(x) {
   if (x == null || !/^-?\d+$/.test(x.units) || !Number.isInteger(x.nano ?? 0)) throw new Error('Quotation');
+}
+function number(x) {
+  checkQuotation(x);
   return Number(x.units) + (x.nano ?? 0) / 1e9;
 }
-function rub(x) {
+function nanos(x) {
+  checkQuotation(x);
+  return BigInt(x.units) * 1_000_000_000n + BigInt(x.nano ?? 0);
+}
+function rub(x, read = number) {
   if (x?.currency?.toLowerCase() !== 'rub') throw new Error('Currency');
-  return number(x);
+  return read(x);
 }
 
 // Reverse executed trades in units, not lots. Payment already includes bond
 // accrued interest. Commissions, tax and income have their own signed payments.
 function holdings(portfolios, ledger, at) {
-  let cash = 0;
+  // Keep the broker's exact units until all cash movements cancel. Otherwise
+  // a -0.01 balance can drift below the one-kopeck reconciliation limit.
+  let cashNanos = 0n;
   const assets = new Map();
   // A position can trade under several instrument IDs (different trading modes).
   // Net units by position, but use an actual instrument ID to request quotes.
@@ -88,7 +97,7 @@ function holdings(portfolios, ledger, at) {
       const price = rub(pos.currentPrice);
       if (pos.instrumentType === 'currency' && (pos.ticker === 'RUB' || pos.figi === 'RUB000UTSTOM')) {
         if (price !== 1) throw new Error('FX');
-        cash += qty;
+        cashNanos += nanos(pos.quantity);
       } else {
         add(
           p.accountId,
@@ -117,10 +126,10 @@ function holdings(portfolios, ledger, at) {
       }
       add(accountId, uid, type, units, positionUid);
     } else if (!cashOnly.has(kind)) throw new Error('Unsupported movement');
-    cash -= rub(payment);
+    cashNanos -= rub(payment, nanos);
   }
   const positions = [...assets.values()].filter(p => p.quantity !== 0);
-  return { cash, positions };
+  return { cash: Number(cashNanos) / 1e9, positions };
 }
 
 // A trade and the current holding can refer to different listings of the
