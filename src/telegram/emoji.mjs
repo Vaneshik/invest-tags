@@ -31,14 +31,20 @@ export async function loadEmoji(tg, name) {
   }
 }
 
-export function prefixLines(body, icons, lookup) {
+// Prefer the yellow trader where available, keeping older packs usable.
+export function resolveEmoji(pack, icon) {
+  if (icon === '🦆' && pack?.has('🐤')) icon = '🐤';
+  if (icon === '💸' && !pack?.has('💸') && pack?.has('💰')) icon = '💰';
+  return { icon, id: icon && pack?.get(icon.replaceAll('\ufe0f', '')) };
+}
+
+export function prefixLines(body, icons, pack) {
   const entities = [];
   let offset = 0;
   const text = body.text
     .split('\n')
     .map((line, i) => {
-      const icon = icons[i];
-      const id = lookup(icon);
+      const { icon, id } = resolveEmoji(pack, icons[i]);
       if (id) {
         // Telegram offsets and JS string lengths both use UTF-16 code units.
         entities.push({ type: 'custom_emoji', offset, length: icon.length, custom_emoji_id: id });
@@ -52,11 +58,10 @@ export function prefixLines(body, icons, lookup) {
 }
 
 export function messenger(tg, pack) {
-  const lookup = icon => icon && pack?.get(icon.replaceAll('\ufe0f', ''));
-  const html = icon => {
-    const glyph = icon === '💸' ? '💰' : icon;
-    const id = lookup(glyph);
-    return id ? '<tg-emoji emoji-id="' + id + '">' + glyph + '</tg-emoji>' : icon;
+  const lookup = icon => resolveEmoji(pack, icon).id;
+  const html = original => {
+    const { icon, id } = resolveEmoji(pack, original);
+    return id ? '<tg-emoji emoji-id="' + id + '">' + icon + '</tg-emoji>' : original;
   };
   return async (payload, { icons, issue } = {}) => {
     const method = payload.message_id ? 'editMessageText' : 'sendMessage';
@@ -64,7 +69,7 @@ export function messenger(tg, pack) {
     if (!pack) return plain();
     const body = { ...payload };
     if (issue) Object.assign(body, newsView(issue, html));
-    else if (icons) prefixLines(body, icons, lookup);
+    else if (icons) prefixLines(body, icons, pack);
     if (
       payload.reply_markup?.inline_keyboard?.some(row => row.some(b => lookup(buttons.get(b.callback_data))))
     ) {

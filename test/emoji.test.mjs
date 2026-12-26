@@ -64,6 +64,25 @@ test('news and home use pack icons without passing article HTML or decorating mi
   assert.equal(out[1].protect_content, true);
 });
 
+test('expanded packs use the yellow duck on the home screen and the flying cash in news', async () => {
+  const pack = new Map([...icons, ['🐤', '21'], ['💸', '34']]);
+  const send = messenger((_, body) => body, pack);
+  const home = await send(
+    { text: 'Меню', reply_markup: { inline_keyboard: [[{ text: 'Домой', callback_data: 'home' }]] } },
+    { icons: ['🦆'] }
+  );
+  assert.equal(home.text, '🐤 Меню');
+  assert.equal(home.entities[0].custom_emoji_id, '21');
+  assert.equal(home.reply_markup.inline_keyboard[0][0].icon_custom_emoji_id, '21');
+  const news = await send(
+    {},
+    { issue: { items: [{ title: 'Дивиденды', source: 'Источник', url: 'https://example.com', time: 1 }] } }
+  );
+  assert.ok(news.text.includes('<tg-emoji emoji-id="21">🐤</tg-emoji>'));
+  assert.ok(news.text.includes('<tg-emoji emoji-id="34">💸</tg-emoji>'));
+  assert.equal(pack.get('🦆'), icons.get('🦆'));
+});
+
 test('percentage icons use UTF-16 offsets and leave unavailable periods alone', async () => {
   const send = messenger((_, body) => body, icons);
   const body = await send({ text: '30 дней — +2%\n365 дней — -1%' }, { icons: ['📈', '📉'] });

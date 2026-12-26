@@ -2,7 +2,7 @@ import { randomInt } from 'node:crypto';
 import { askLuna } from '../luna/api.mjs';
 import { clean, sensitive, safeLine } from '../luna/lines.mjs';
 import { asides } from '../luna/asides.mjs';
-import { comedy, voice } from '../luna/comedy.mjs';
+import { comedy, voice, chooseMood, moodField, reactions } from '../luna/comedy.mjs';
 import { pngForm } from '../transport.mjs';
 
 const instructions = [
@@ -24,10 +24,10 @@ const fortunes = [
 const schema = {
   type: 'object',
   additionalProperties: false,
-  required: ['answer'],
-  properties: { answer: { type: 'string' } },
+  required: ['answer', 'mood'],
+  properties: { answer: { type: 'string' }, mood: moodField },
 };
-const charms = ['🦆 Утка', '🕯 Свеча', '🐹 Хомяк'];
+const charms = ['🐤 Утка', '🕯 Свеча', '🐹 Хомяк'];
 const oracle = {
   type: 'object',
   additionalProperties: false,
@@ -88,7 +88,9 @@ function extract(m, me, ownReply, picture) {
       const excerpt = m.quote?.is_manual ? m.quote : null;
       if (excerpt && (!excerpt.text || !reply.text.includes(excerpt.text)))
         return { notice: 'Не вижу эту цитату в сообщении. Выдели её заново.' };
-      context = clean(excerpt ? excerpt.text : ownReply ? reply.text.slice(2) : reply.text);
+      context = clean(
+        excerpt ? excerpt.text : ownReply ? reply.text.slice(reply.text.indexOf(' ') + 1) : reply.text
+      );
     }
     if (!context || context.length > 600)
       return { notice: 'Выдели фрагмент до 600 знаков и ответь на него.' };
@@ -102,7 +104,7 @@ function extract(m, me, ownReply, picture) {
   return { input: { question: question || 'Прокомментируй с юмором.', context } };
 }
 
-export function createLunaChat({ tg, group, me, key, request = fetch, now = Date.now, autoDir }) {
+export function createLunaChat({ tg, group, me, key, request = fetch, now = Date.now, autoDir, emoji }) {
   if (!key?.trim()) return;
   const recent = new Map(),
     cards = new Map(),
@@ -110,14 +112,37 @@ export function createLunaChat({ tg, group, me, key, request = fetch, now = Date
     calls = [];
   let nextNotice = 0;
   const controlAfter = new Map();
-  const send = (target, text, buttons) =>
-    tg('sendMessage', {
-      ...(buttons ? { reply_markup: { inline_keyboard: [buttons] } } : {}),
+  async function send(target, text, buttons, mood) {
+    const body = {
       ...target,
       text: '🌙 ' + text,
       protect_content: true,
       link_preview_options: { is_disabled: true },
-    });
+      ...(buttons ? { reply_markup: { inline_keyboard: [buttons] } } : {}),
+    };
+    if (!emoji?.size) return tg('sendMessage', body);
+    const sign = Object.hasOwn(reactions, mood) && emoji.has(reactions[mood]) ? reactions[mood] : '🌙';
+    const id = emoji.get(sign);
+    const decorated = { ...body };
+    if (id) {
+      decorated.text = sign + ' ' + text;
+      decorated.entities = [{ type: 'custom_emoji', offset: 0, length: sign.length, custom_emoji_id: id }];
+    }
+    if (buttons) {
+      const row = buttons.map(b => {
+        const [icon, label] = b.text.split(' ');
+        const key = emoji.get(icon);
+        return key ? { ...b, text: label, icon_custom_emoji_id: key } : b;
+      });
+      if (row.some(b => b.icon_custom_emoji_id)) decorated.reply_markup = { inline_keyboard: [row] };
+    }
+    try {
+      return await tg('sendMessage', decorated);
+    } catch (e) {
+      if (e.status !== 400 || (!id && decorated.reply_markup === body.reply_markup)) throw e;
+      return tg('sendMessage', body);
+    }
+  }
   let auto;
   if (autoDir)
     try {
@@ -144,7 +169,7 @@ export function createLunaChat({ tg, group, me, key, request = fetch, now = Date
     } catch {
       console.warn('Не удалось открыть настройки автоматических реплик Луны. Они отключены.');
     }
-  async function respond(target, { text, image }, choices) {
+  async function respond(target, { text, image, mood }, choices) {
     let sent;
     if (image) {
       try {
@@ -159,7 +184,8 @@ export function createLunaChat({ tg, group, me, key, request = fetch, now = Date
       sent = await send(
         target,
         text,
-        choices && charms.map((text, i) => ({ text, callback_data: 'l:' + i }))
+        choices && charms.map((text, i) => ({ text, callback_data: 'l:' + i })),
+        mood
       );
     if (!sent?.message_id) return;
     if (choices) {
@@ -180,7 +206,7 @@ export function createLunaChat({ tg, group, me, key, request = fetch, now = Date
     if (payload.notice) return send(target, payload.notice);
     const { reply_parameters, ...where } = target;
     tg('sendChatAction', { ...where, action: 'typing' }).catch(() => {});
-    let text, choices;
+    let text, choices, mood;
     try {
       if (payload.meme) {
         const post = await comedy({ request, key, input: payload.input });
@@ -193,7 +219,9 @@ export function createLunaChat({ tg, group, me, key, request = fetch, now = Date
         input: payload.input ?? {},
         name: payload.oracle ? 'vt_charms' : 'vt_chat',
         schema: payload.oracle ? oracle : schema,
-        instructions: instructions + (payload.task ? ' ' + payload.task : ''),
+        instructions: [instructions, payload.task, payload.oracle ? '' : chooseMood]
+          .filter(Boolean)
+          .join(' '),
         maxTokens: payload.oracle ? 300 : 170,
         timeout: 12000,
       });
@@ -203,12 +231,15 @@ export function createLunaChat({ tg, group, me, key, request = fetch, now = Date
           text =
             'Выбери талисман. Прогноз откроется у тебя на экране.\n\n«Луна, мем» — картинка. Вопрос и текст реплая уйдут в ИИ.' +
             (auto ? '\nСама шучу по 4 репликам. Пауза — «Луна, тише».' : '');
-      } else text = safeLine(result.answer, 320);
+      } else {
+        text = safeLine(result.answer, 320);
+        mood = result.mood;
+      }
     } catch {
       /* Don't log messages, credentials, API errors or responses. */
     }
     if (!text) return send(target, 'Сейчас не отвечу. Попробуй чуть позже.');
-    return respond(target, { text }, choices);
+    return respond(target, { text, mood }, choices);
   }
 
   function launch(m, user, payload) {
@@ -277,7 +308,7 @@ export function createLunaChat({ tg, group, me, key, request = fetch, now = Date
         r?.from?.id === me.id &&
         r.chat?.id === m.chat.id &&
         last &&
-        (r.text?.startsWith('🌙 ') || (last.picture && r.photo)) &&
+        (r.text || (last.picture && r.photo)) &&
         !r.forward_origin;
       const payload = extract(m, me, !!ownReply, last?.picture);
       if (!payload) {

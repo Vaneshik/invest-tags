@@ -59,6 +59,7 @@ function fixture(t, opts = {}) {
       key: 'test',
       request,
       autoDir: opts.manual ? undefined : dir,
+      emoji: opts.emoji,
     });
   };
   f.restart();
@@ -127,6 +128,21 @@ test('spontaneous replies wait for an actual pause and share only four text frag
   assert.deepEqual(readdirSync(f.dir), ['luna-asides.json']);
   const state = JSON.parse(readFileSync(f.path, 'utf8'));
   assert.deepEqual(state, { checks: [Date.now()], posts: [Date.now()], meme: 0, muted: 0, off: false });
+});
+
+test('a spontaneous text keeps silent delivery and uses the selected local emoji in the same post', async t => {
+  const f = fixture(t, { emoji: new Map([['🪒', '9182']]) });
+  f.answer = { ...witty, mood: 'barber' };
+  f.burst();
+  await f.tick();
+  assert.equal(f.calls.length, 1);
+  assert.ok(f.calls[0].text.format.schema.required.includes('mood'));
+  assert.equal(f.out.length, 1);
+  const [{ op, body }] = f.out;
+  assert.equal(op, 'sendMessage');
+  assert.equal(body.disable_notification, true);
+  assert.equal(body.text, '🪒 ' + witty.punch);
+  assert.deepEqual(body.entities, [{ type: 'custom_emoji', offset: 0, length: 2, custom_emoji_id: '9182' }]);
 });
 
 test('passive listening must be configured separately from direct questions', async t => {

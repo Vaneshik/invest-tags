@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createLunaChat } from '../src/telegram/luna.mjs';
+import { reactions } from '../src/luna/comedy.mjs';
 
 const me = { id: 8, is_bot: true, username: 'TestBot' };
 const group = '-10012',
@@ -15,7 +16,7 @@ const message = (text, extra = {}) => ({
   ...extra,
 });
 const joke = 'зелёная свеча оказалась кнопкой пополнения.';
-function fixture() {
+function fixture(emoji) {
   const calls = [],
     out = [],
     alerts = [];
@@ -25,6 +26,7 @@ function fixture() {
     if (method === 'answerCallbackQuery') return alerts.push(body);
     assert.equal(method, 'sendMessage');
     out.push(body);
+    if (f.fail && out.length === 1) throw Object.assign(new Error('telegram'), { status: f.fail });
     return { message_id: 700 + out.length };
   };
   const request = async (url, params) => {
@@ -44,7 +46,7 @@ function fixture() {
       }),
     };
   };
-  f.bot = createLunaChat({ tg, group, me, request, key: 'fake-key', now: () => f.t });
+  f.bot = createLunaChat({ tg, group, me, emoji, request, key: 'fake-key', now: () => f.t });
   f.ask = async m => {
     const accepted = f.bot.handle(m);
     await f.bot.drain();
@@ -52,6 +54,90 @@ function fixture() {
   };
   return f;
 }
+
+const pack = new Map(Object.values(reactions).map((icon, i) => [icon, '97000000000000000' + i]));
+
+test('one text call selects a local trading emoji, with offsets in UTF-16 and no Telegram IDs in model input', async () => {
+  assert.equal(pack.size, 16);
+  for (const [mood, icon] of Object.entries(reactions)) {
+    const f = fixture(pack);
+    f.card = { answer: joke, mood };
+    await f.ask(message('Луна, жги'));
+    assert.equal(f.calls.length, 1);
+    const { body, params } = f.calls[0];
+    assert.ok(body.text.format.schema.required.includes('mood'));
+    assert.ok(body.text.format.schema.properties.mood.enum.includes(mood));
+    assert.doesNotMatch(params.body, /97000000000000000/);
+    assert.equal(f.out.length, 1);
+    const [post] = f.out;
+    assert.equal(post.text, icon + ' ' + joke);
+    assert.deepEqual(post.entities, [
+      { type: 'custom_emoji', offset: 0, length: icon.length, custom_emoji_id: pack.get(icon) },
+    ]);
+    f.t += 6000;
+    await f.ask(
+      message('И что дальше?', {
+        message_id: 124,
+        reply_to_message: message(post.text, {
+          message_id: 701,
+          from: me,
+          entities: post.entities,
+          has_protected_content: true,
+        }),
+      })
+    );
+    assert.deepEqual(JSON.parse(f.calls[1].body.input), { question: 'И что дальше?', context: joke });
+  }
+});
+
+test('custom charms keep their callbacks, with a plain retry only for a rejected message', async () => {
+  const f = fixture(pack);
+  f.fail = 400;
+  f.card = { duck: 'Утка утащит плиту.', candle: 'Свеча в стакане.', hamster: 'Шерсть отрастёт.' };
+  await f.ask(message('/luna'));
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.out.length, 2);
+  const [send, plain] = f.out;
+  assert.equal(send.entities[0].custom_emoji_id, pack.get('🌙'));
+  assert.deepEqual(
+    send.reply_markup.inline_keyboard[0],
+    ['Утка', 'Свеча', 'Хомяк'].map((text, i) => ({
+      text,
+      callback_data: 'l:' + i,
+      icon_custom_emoji_id: pack.get(['🐤', '🕯', '🐹'][i]),
+    }))
+  );
+  assert.equal(plain.entities, undefined);
+  assert.deepEqual(
+    plain.reply_markup.inline_keyboard[0],
+    ['🐤 Утка', '🕯 Свеча', '🐹 Хомяк'].map((text, i) => ({ text, callback_data: 'l:' + i }))
+  );
+  await f.bot.callback({
+    id: 'cb',
+    from: user,
+    message: message(plain.text, { from: me, message_id: 702 }),
+    data: 'l:2',
+  });
+  assert.match(f.alerts[0].text, /отрастёт/);
+});
+
+test('incomplete sets, invalid moods and ambiguous errors never inject IDs or duplicate messages', async () => {
+  for (const mood of ['call', '__proto__', '970000000000000001']) {
+    const f = fixture(new Map([['🌙', '92']]));
+    f.card = { answer: joke, mood };
+    f.fail = 503;
+    await f.ask(message('Луна, жги'));
+    assert.equal(f.out.length, 1);
+    assert.equal(f.out[0].text, '🌙 ' + joke);
+    assert.equal(f.out[0].entities[0].custom_emoji_id, '92');
+  }
+  const old = fixture(new Map([['🦆', '73']]));
+  old.card = { answer: joke, mood: 'duck' };
+  old.fail = 400;
+  await old.ask(message('Луна, жги'));
+  assert.equal(old.out.length, 1);
+  assert.equal(old.out[0].entities, undefined);
+});
 
 test('Luna never watches unrelated chat or forwards identity, metadata and account reports', async () => {
   assert.equal(createLunaChat({ key: '' }), undefined);

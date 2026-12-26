@@ -84,6 +84,7 @@ async function main() {
         luna = createLunaChat({
           tg,
           me,
+          emoji,
           group: binding.group,
           key: secret('openai'),
           autoDir: process.env.LUNA_ASIDES === '1' ? dir : undefined,

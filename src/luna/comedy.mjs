@@ -5,6 +5,28 @@ import { meme, poses } from './meme.mjs';
 
 const field = values => ({ type: 'string', enum: values });
 const line = { type: 'string' };
+// The model can only select a mood. Telegram IDs are resolved in the bot.
+export const reactions = {
+  moon: '🌙',
+  duck: '🐤',
+  hamster: '🐹',
+  shaved: '😳',
+  barber: '🪒',
+  clown: '🤡',
+  melt: '🫠',
+  doubt: '🤨',
+  call: '📞',
+  bull: '🐂',
+  bear: '🐻',
+  whale: '🐋',
+  knife: '🔪',
+  casino: '🎰',
+  cash: '💸',
+  candle: '🕯',
+};
+export const moodField = field(Object.keys(reactions));
+export const chooseMood =
+  'В mood выбери одну уместную реакцию для своей реплики. moon — нейтрально или вечерка, duck — довольна, hamster — хомяк, shaved — уже побрили, barber — стрижка впереди, clown — смеёшься над собой, melt — поплыла, doubt — скепсис, call — маржин-колл, bull — быки, bear — медведи, whale — крупняк, knife — падающие ножи, casino — лудка, cash — улетели деньги, candle — зелёная свеча. Сами эмодзи в текст не вставляй.';
 export const voice = [
   'Ты Луна, жёлтая утка из чата частных инвесторов VT GAMBLING. Пиши живым разговорным русским от женского лица. Шутки только про биржу и инвестиции. Никаких отсылок к учёбе, вузам или айти.',
   'Твой материал — Мосбиржа и самообман частника. Сухая самоирония изнутри тусовки. Ты тоже бываешь хомяком. Не навязывай образ утки, не крякай.',
@@ -48,13 +70,21 @@ export async function comedy({ request, key, input, ambient = false, allowMeme =
   const schema = {
     type: 'object',
     additionalProperties: false,
-    required: [...(ambient ? ['cue'] : []), 'style', 'before', 'setup', 'punch'],
+    required: [
+      ...(ambient ? ['cue'] : []),
+      'style',
+      'before',
+      'setup',
+      'punch',
+      ...(ambient ? ['mood'] : []),
+    ],
     properties: {
       ...(ambient ? { cue: field(['none', 'twist', 'visual']) } : {}),
       style: field(styles),
       before: field(allowMeme ? ['single', ...poses] : ['single']),
       setup: line,
       punch: line,
+      ...(ambient ? { mood: moodField } : {}),
     },
   };
   const task = ambient
@@ -66,7 +96,7 @@ export async function comedy({ request, key, input, ambient = false, allowMeme =
     schema,
     input: Object.keys(input).length ? input : { topic: topics[randomInt(topics.length)] },
     name: ambient ? 'vt_aside' : 'vt_meme',
-    instructions: [describe, task, allowMeme ? comic : ''].join(' '),
+    instructions: [describe, task, allowMeme ? comic : '', ambient ? chooseMood : ''].join(' '),
     maxTokens: 170,
     timeout: ambient ? 8500 : 12000,
   });
@@ -75,7 +105,7 @@ export async function comedy({ request, key, input, ambient = false, allowMeme =
   const isText = data.style === 'text';
   const punch = safeLine(data.punch, isText ? 125 : 42);
   if (!punch || (ambient && (/\p{N}/u.test(punch) || echo(input.lines, punch)))) return;
-  if (isText) return { text: punch };
+  if (isText) return { text: punch, mood: data.mood };
   const setup = safeLine(data.setup, 42);
   if (!setup || (ambient && /\p{N}/u.test(setup)) || echo([{ text: setup }], punch)) return;
   const text = setup + '\n' + punch;

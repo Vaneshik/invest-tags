@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { pngForm } from '../transport.mjs';
 import { accountBadges } from '../portfolio/badges.mjs';
-import { prefixLines } from '../telegram/emoji.mjs';
+import { resolveEmoji, prefixLines } from '../telegram/emoji.mjs';
 import { gameLinks } from '../telegram/menu.mjs';
 import { recordVote, closePoll, complete, award, shortName } from './score.mjs';
 import { resolveQuestion } from './questions.mjs';
@@ -84,8 +84,7 @@ export function game({
         data.protect_content = true;
         data.link_preview_options = { is_disabled: true };
       }
-      const lookup = s => s && pack?.get(s.replaceAll('\ufe0f', ''));
-      if (icons && pack) prefixLines(data, icons, lookup);
+      if (icons && pack) prefixLines(data, icons, pack);
       // Link each quote in the proof, after any emoji have shifted UTF-16 offsets.
       if (card.sources?.length) {
         const proof = data.text.split('\n')[1] ?? '';
@@ -103,7 +102,7 @@ export function game({
         data.reply_markup = {
           inline_keyboard: rows.map(row =>
             row.map(({ icon, ...key }) => {
-              const id = lookup(icon);
+              const { id } = resolveEmoji(pack, icon);
               return id ? { ...key, icon_custom_emoji_id: id } : key;
             })
           ),

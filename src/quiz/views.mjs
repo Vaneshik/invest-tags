@@ -254,7 +254,7 @@ export function result(q, fact, stats) {
   else if (!stats.n) text.push('Нет голосов.');
   else {
     if (q.kind === 'market' && !stats.hits) {
-      icons[text.length] = '🦆';
+      icons[text.length] = '🎰';
       text.push('Казино забрало раунд.');
     } else text.push('Угадали ' + stats.hits + ' из ' + stats.n);
     if (stats.winners?.length) {
