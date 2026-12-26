@@ -1,6 +1,6 @@
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { conversationLine, marketTalk } from './lines.mjs';
+import { banter, conversationLine, marketTalk, privateInput } from './lines.mjs';
 
 const minute = 60000,
   hour = 60 * minute,
@@ -141,6 +141,8 @@ export function asides({ dir, now, busy, review, publish, isAdmin }) {
       frames.length === 4 &&
       turns >= 2 &&
       frames.some(f => marketTalk(f.text)) &&
+      frames.some(f => banter(f.text)) &&
+      !privateInput(frames.map(f => f.text).join(' ')) &&
       new Set(frames.map(f => f.text.toLowerCase())).size >= 3 &&
       frames.reduce((n, f) => n + f.text.length, 0) >= 50;
     // Wait for a natural pause. While people are typing, only the last four
@@ -196,6 +198,7 @@ export function asides({ dir, now, busy, review, publish, isAdmin }) {
     observe,
     clear,
     control,
+    enabled: () => !fault && !stopped && !state.off && now() >= state.muted,
     stop() {
       stopped = true;
       clear();

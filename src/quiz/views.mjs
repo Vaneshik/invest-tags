@@ -193,7 +193,7 @@ export function collection(finance = false, players, id, now, earnedFinance) {
 
 export function portfolio(data) {
   const heading = 'Портфель' + (data?.earned ? ' · ' + count(data.earned, accountBadges) : '');
-  const lines = [heading + (data?.shared ? ' · видно в /info' : ' · только тебе'), ''];
+  const lines = [heading + (data?.shared ? ' · видно в /info группы' : ' · только тебе'), ''];
   const icons = ['💎'];
   const rows = [];
   if (!data) lines.push('Подключить счета · /connect');

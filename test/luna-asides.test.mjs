@@ -193,6 +193,29 @@ test('monologues, repeats, non-market chatter, private messages, stale updates a
   assert.equal(f.out.length, 0);
 });
 
+test('routine market talk, positions split across messages and even jokes about a personal trade stay local', async t => {
+  const f = fixture(t);
+  for (const lines of [
+    ['когда сегодня торги на мосбирже', 'как обычно', 'а вечерка будет', 'да, только уточню время'],
+    ['почему на бирже так людно', 'стригут хомяков', 'у меня', 'акции Сбера и Яндекса'],
+    ['почему на бирже так людно', 'стригут хомяков', 'а ты как', 'шорчу сбер ахах'],
+    ['почему на бирже так людно', 'стригут хомяков', 'а ты как', 'вышла из Яндекса'],
+    ['почему на бирже так людно', 'стригут хомяков', 'моя средняя по газику ниже', 'кто последний в очереди'],
+  ]) {
+    f.bot.clear();
+    f.burst(lines);
+    await f.tick();
+    assert.equal(f.calls.length, 0);
+    assert.equal(f.out.length, 0);
+    assert.deepEqual(readdirSync(f.dir), []);
+  }
+  f.bot.clear();
+  f.burst();
+  await f.tick();
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.out.length, 1);
+});
+
 test('sensitive and serious fragments flush the window rather than being silently removed', async t => {
   const f = fixture(t);
   const cases = [
@@ -407,6 +430,20 @@ test('any member can immediately mute. Only an admin can re-enable or switch off
   f.burst();
   await f.tick();
   assert.equal(f.calls.length, 3);
+});
+
+test('the charm menu describes passive use of chat only while the feature is enabled', async t => {
+  const f = fixture(t);
+  f.answer = { duck: 'Утка утащит плиту.', candle: 'Свеча в стакане.', hamster: 'Шерсть отрастёт.' };
+  const menu = await f.command('/luna');
+  assert.match(menu, /4 реплики/);
+  assert.match(menu, /Луна, тише/);
+  await f.command('Луна, тише', 2);
+  await f.tick(6000);
+  const quiet = await f.command('/luna');
+  assert.match(quiet, /OpenAI/);
+  assert.doesNotMatch(quiet, /4 реплики|Луна, тише/);
+  assert.equal(f.calls.length, 2);
 });
 
 test('a direct call cancels an in-flight aside and pauses the next conversation', async t => {

@@ -1,5 +1,17 @@
-// Each caller constructs its own allowlisted input before reaching the transport.
-export async function askLuna({ input, key, request, name, instructions, schema, maxTokens, timeout }) {
+import { modelInput } from './input.mjs';
+
+export async function askLuna({
+  input,
+  key,
+  request,
+  name,
+  instructions,
+  schema,
+  maxTokens,
+  timeout,
+  effort = 'none',
+}) {
+  const content = JSON.stringify(modelInput(name, input));
   const response = await request('https://api.openai.com/v1/responses', {
     method: 'POST',
     redirect: 'error',
@@ -8,10 +20,10 @@ export async function askLuna({ input, key, request, name, instructions, schema,
     body: JSON.stringify({
       model: 'gpt-6-luna',
       store: false,
-      reasoning: { effort: 'none' },
+      reasoning: { effort },
       max_output_tokens: maxTokens,
       instructions,
-      input: JSON.stringify(input),
+      input: content,
       text: { format: { type: 'json_schema', name, strict: true, schema } },
     }),
   });

@@ -154,6 +154,7 @@ test('Luna never watches unrelated chat or forwards identity, metadata and accou
     message('/luna', { chat: { id: 1, type: 'private' } }),
     message('/luna', { chat: { ...chat, id: -111 } }),
     message('Луна, салют', { forward_origin: {} }),
+    message('Луна, салют', { is_automatic_forward: true }),
     message('/luna', { via_bot: me }),
     message('/luna', { sender_chat: chat }),
     message('Луна!', { from: me }),
@@ -266,6 +267,8 @@ test('secrets, links, financial posts and unsafe reply contexts stay local', asy
     message('Луна, мои акции Сбер, 30 шт по 250 руб'),
     message('Луна, мой баланс 40 000 руб'),
     message('Луна, иногда', { entities: [{ type: 'text_link' }] }),
+    message('Луна, оцени', { has_protected_content: true }),
+    message('Луна, мем', { has_protected_content: true, reply_to_message: other }),
     message('Луна, ' + 'ы'.repeat(601)),
   ];
   for (const [i, sample] of samples.entries()) {
@@ -334,6 +337,25 @@ test('one empty command generates three shared charms, taps reveal a result only
   await f.bot.callback(callback);
   assert.match(f.alerts.at(-1).text, /закончилось/);
   assert.equal(f.out.length, 1);
+  assert.equal(f.calls.length, 1);
+});
+
+test('one unsuitable fortune does not break the others or change their button numbers', async () => {
+  const f = fixture(pack);
+  f.card = { duck: 'Утка утащит плиту.', candle: 'https://example.test/hidden', hamster: 'Шерсть отрастёт.' };
+  await f.ask(message('/luna'));
+  const [msg] = f.out;
+  assert.deepEqual(
+    msg.reply_markup.inline_keyboard[0].map(b => b.callback_data),
+    ['l:0', 'l:2']
+  );
+  const tap = data =>
+    f.bot.callback({ id: 'cb', from: user, message: message(msg.text, { from: me, message_id: 701 }), data });
+  await tap('l:1');
+  assert.match(f.alerts.at(-1).text, /закончилось/);
+  await tap('l:2');
+  assert.match(f.alerts.at(-1).text, /Шерсть/);
+  assert.doesNotMatch(JSON.stringify({ msg, alerts: f.alerts }), /hidden|example/);
   assert.equal(f.calls.length, 1);
 });
 

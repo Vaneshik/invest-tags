@@ -431,10 +431,23 @@ export function game({
     if (!privateMessage && !(groupMessage && top)) return ack();
     await ack();
     if (!(await allowed(id))) return;
-    const replace = data =>
-      deliver('editMessageText', { chat_id: m.chat.id, message_id: m.message_id }, data).catch(e => {
+    const replace = async data => {
+      // Editing cannot add Telegram's forwarding protection to a legacy DM.
+      // Keep any confirmation tied to the newly issued, protected message.
+      if (privateMessage && !m.has_protected_content) {
+        const preview = previews.get(id);
+        const confirm =
+          preview?.message === m.message_id &&
+          data.rows?.some(row => row.some(b => b.callback_data === 'g:ok:' + preview.token));
+        if (confirm) preview.message = undefined;
+        const sent = await send(id, data);
+        if (confirm && previews.get(id) === preview) preview.message = sent?.message_id;
+        return sent;
+      }
+      return deliver('editMessageText', { chat_id: m.chat.id, message_id: m.message_id }, data).catch(e => {
         if (e.status !== 400) throw e;
       });
+    };
     if (top) return replace(board(top[1], Number(top[2]), privateMessage));
     const pending = previews.get(id);
     previews.delete(id);

@@ -552,6 +552,7 @@ export function createApp({
           chat_id: chatId,
           text,
           protect_content: true,
+          link_preview_options: { is_disabled: true },
           ...(info && username ? { reply_markup: { inline_keyboard: [gameLinks(username)] } } : {}),
           reply_parameters: { message_id: msg.message_id },
           ...(msg.is_topic_message ? { message_thread_id: msg.message_thread_id } : {}),

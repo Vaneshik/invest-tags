@@ -29,7 +29,11 @@ const command = (text, chat = room, message_id = 5) => ({
     reply_to_message: { text: 'SECRET' },
   },
 });
-const qmsg = { id: 80, from: user, message: { message_id: 7, chat: dm, from: me } };
+const qmsg = {
+  id: 80,
+  from: user,
+  message: { message_id: 7, chat: dm, from: me, has_protected_content: true },
+};
 const vote = (id, i, seq = id) => ({
   update_id: seq,
   poll_answer: {
@@ -365,6 +369,28 @@ test('private route never opens accounts on public commands or forged callbacks'
   await f.click('money');
   assert.equal(f.financeCalls, 0);
 });
+test('old unprotected private menus never receive financial data by edit or confirm a new preview', async t => {
+  const f = fixture(t);
+  const old = { message: { ...qmsg.message, has_protected_content: false } };
+  await f.click('money', old);
+  assert.equal(f.calls.at(-1).op, 'sendMessage');
+  assert.equal(f.last().protect_content, true);
+  assert.equal(f.last().chat_id, user.id);
+  assert.match(f.last().text, /Купонщик/);
+  const preview = async () => {
+    await f.click('info-on', old);
+    assert.equal(f.last().protect_content, true);
+    return f.last().reply_markup.inline_keyboard[0][1].callback_data.slice(2);
+  };
+  await f.click(await preview(), old);
+  assert.ok(!f.shared);
+  await f.click(await preview(), { message: { ...qmsg.message, message_id: 82 } });
+  assert.ok(f.shared);
+  assert.ok(
+    f.calls.filter(c => c.op === 'sendMessage').every(c => c.p.protect_content && c.p.chat_id === user.id)
+  );
+});
+
 test('info sharing requires a fresh confirmation in the same private message and can be turned off directly', async t => {
   const f = fixture(t);
   const groupClick = { message: { ...qmsg.message, chat: room } };

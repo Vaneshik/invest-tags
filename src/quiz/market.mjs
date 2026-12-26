@@ -28,6 +28,17 @@ const venue = { moex: 'Мосбиржа', spot: 'Binance · USDT' };
 const formats = ['move', 'race', 'touch'];
 const pct = bps => (bps / 100).toFixed(2).replace('.', ',') + '%';
 
+// Only verified price moves can be sent to Luna via the results button.
+// In particular, never accept a caption, names, votes or a TWR report here.
+const quote = new RegExp(
+  '^(?:' + Object.values(names).join('|') + ')(?: к \\d{2}:\\d{2} МСК ·)? [+-]?\\d{1,6},\\d{2,4}%$'
+);
+export function isMarketResult(text) {
+  if (typeof text !== 'string' || text.length > 180) return false;
+  const rows = text.replace(/^Финиш · /, '').split('  ·  ');
+  return (rows.length === 1 || rows.length === 3) && rows.every(item => quote.test(item));
+}
+
 function source(market, symbol, start, end) {
   if (!pools[market].includes(symbol)) throw new Error('Unsupported market');
   if (market === 'moex')
