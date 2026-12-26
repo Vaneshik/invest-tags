@@ -237,7 +237,7 @@ test('the result has a private score popup, one optional joke and a guarded repl
   f.can = true;
   f.busy = true;
   await f.click('roast:81', origin);
-  assert.match(f.last().text, /занята/);
+  assert.match(f.last().text, /Хомяк занят/);
   assert.ok(f.store.read().lastRound.proof);
   f.busy = false;
   await Promise.all([f.click('roast:81', origin), f.click('roast:81', origin)]);

@@ -1,4 +1,4 @@
-import { banter, marketTalk, privateInput, privateTopic } from './lines.mjs';
+import { banter, marketTalk, privateInput, privateQuestion, privateTopic } from './lines.mjs';
 import { isMarketResult } from '../quiz/market.mjs';
 
 function requireSafe(ok) {
@@ -50,10 +50,15 @@ export function modelInput(name, input) {
     requireSafe(isMarketResult(input.result));
     return { result: input.result };
   }
-  fields(input, ['question', 'context']);
-  const { question, context } = input;
+  fields(input, ['question', 'context', 'ownText']);
+  const { question, ownText } = input;
+  requireSafe(ownText === undefined || input.context === undefined);
+  const context = ownText === undefined ? input.context : ownText;
   const texts = [context, question].filter(value => value !== undefined);
-  requireSafe(texts.every(v => typeof v === 'string' && v.length <= 600 && !privateInput(v)));
-  requireSafe(texts.length < 2 || !privateInput(texts.join(' ')));
+  requireSafe(texts.every(v => typeof v === 'string' && v.length <= 600));
+  const check = ownText === undefined ? privateInput : privateQuestion;
+  requireSafe(context === undefined || !check(context));
+  requireSafe(question === undefined || !privateQuestion(question));
+  requireSafe(texts.length < 2 || !privateQuestion(texts.join(' ')));
   return { question, context };
 }

@@ -82,7 +82,7 @@ test('a guest and a connected participant can reach the game in one tap', async 
   }
 });
 
-test('only the configured group advertises Luna and help discloses what goes to AI', async () => {
+test('only the configured group advertises Hamster and help discloses what goes to AI', async () => {
   for (const enabled of [true, false]) {
     const menus = [];
     await registerMenu(
@@ -96,14 +96,15 @@ test('only the configured group advertises Luna and help discloses what goes to 
     for (const { scope, commands } of menus) {
       assert.equal(commands.find(c => c.command === 'quiz').description, '🔮 Прогноз на 15 минут');
       const names = commands.map(c => c.command);
-      if (enabled && scope.type === 'chat') assert.deepEqual(names.slice(-2), ['news', 'luna']);
-      else assert.ok(!names.includes('luna'));
+      assert.ok(!names.includes('luna'));
+      if (enabled && scope.type === 'chat') assert.deepEqual(names.slice(-2), ['news', 'hamster']);
+      else assert.ok(!names.includes('hamster'));
     }
     for (const data of [undefined, connected]) {
       const send = fixture(data, enabled);
       const { text } = await send('/help');
-      if (enabled) assert.match(text, /В группе.*\/luna.*Луна,.*ИИ уйдут вопрос и одно сообщение/);
-      else assert.doesNotMatch(text, /\/luna|Луна/);
+      if (enabled) assert.match(text, /В группе.*\/hamster.*Хомяк,.*ИИ уйдут вопрос и одно сообщение/);
+      else assert.doesNotMatch(text, /\/hamster|Хомяк/);
       assert.ok(!text.includes('/news'));
     }
   }

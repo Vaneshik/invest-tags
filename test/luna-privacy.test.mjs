@@ -104,9 +104,9 @@ test('personal trades stay local in direct questions, reply memes, manual quotes
     const reply_to_message = { from: { id: 99 }, chat, message_id: 7, text: sample };
     assert.equal(privateInput(sample), true, sample);
     assert.equal(conversationLine(reply_to_message), undefined, sample);
-    await ask('Луна, ' + sample);
-    await ask('Луна, мем', { reply_to_message });
-    await ask('/luna жги', { reply_to_message, quote: { is_manual: true, text: sample } });
+    await ask('Хомячок, ' + sample);
+    await ask('Хомячок, мем', { reply_to_message });
+    await ask('/hamster жги', { reply_to_message, quote: { is_manual: true, text: sample } });
     assert.equal(calls.length, 0, sample);
     assert.ok(out.slice(-3).every(m => m.protect_content && !m.text.includes(sample)));
   }
@@ -120,13 +120,13 @@ test('cartoon memes can use a trade verb only in a stockless fictional setup', a
     'про утку, которая продала на дне',
     'хомяк взял в руки ножницы',
   ]) {
-    await ask('Луна, мем ' + question);
+    await ask('Хомячок, мем ' + question);
     assert.equal(calls.at(-1)?.text.format.name, 'vt_meme');
     assert.deepEqual(JSON.parse(calls.at(-1).input), { question });
   }
-  await ask('Луна, мем про хомяка, который купил на хаях Сбер');
-  await ask('Луна, мем про то как я купил на хаях');
-  await ask('Луна, мем хомяк купил на хаях', {
+  await ask('Хомячок, мем про хомяка, который купил на хаях Сбер');
+  await ask('Хомячок, мем про то как я купил на хаях');
+  await ask('Хомячок, мем хомяк купил на хаях', {
     reply_to_message: { from: { id: 33 }, chat, text: 'у меня Сбер', message_id: 14 },
   });
   assert.equal(calls.length, 3);
@@ -149,9 +149,9 @@ test('pasting real-format reports, receipts and financial badges into a question
   ];
   const { calls, out, ask } = simulator();
   for (const text of drafts) {
-    await ask('/luna мем', { reply_to_message: { from, chat, text, message_id: 98 } });
+    await ask('/hamster мем', { reply_to_message: { from, chat, text, message_id: 98 } });
   }
-  await ask('/luna', {
+  await ask('/hamster', {
     reply_to_message: {
       from,
       chat,
@@ -160,7 +160,7 @@ test('pasting real-format reports, receipts and financial badges into a question
     },
     quote: { is_manual: true, text: 'Сбер' },
   });
-  await ask('/luna мем', { reply_to_message: { from, chat, text: 'Сбер', is_automatic_forward: true } });
+  await ask('/hamster мем', { reply_to_message: { from, chat, text: 'Сбер', is_automatic_forward: true } });
   assert.equal(calls.length, 0);
   assert.doesNotMatch(JSON.stringify(out), /PRIVATE|1122|3344|купонщик|₽/i);
 });
@@ -184,7 +184,7 @@ test('generic questions, market slang and ordinary jokes remain usable', async (
     'а что хомяк говорит сразу после стрижки?',
   ];
   for (const text of topics) {
-    await ask('Луна, ' + text);
+    await ask('Хомячок, ' + text);
     assert.deepEqual(JSON.parse(calls.at(-1)?.input ?? '{}'), { question: text }, text);
   }
   assert.equal(calls.length, topics.length);
@@ -217,6 +217,13 @@ test('the final request boundary rejects extra fields, raw profiles, fake game r
   await deny('vt_chat', { question: 'как рынок?', portfolio: marker });
   await deny('vt_chat', { question: marker });
   await deny('vt_chat', { context: 'взяла сбер' });
+  await deny('vt_chat', { ownText: marker });
+  await deny('vt_chat', { ownText: 'тест', context: 'реплай' });
+  await deny('vt_chat', { ownText: 'я в Сбере' });
+  await deny('vt_chat', { question: 'У меня 120 GAZP' });
+  await deny('vt_meme', { question: 'доход 3000 ₽' });
+  await deny('vt_chat', { context: '120', question: 'почему?' });
+  await deny('vt_aside', { lines: [...lines.slice(0, 3), { speaker: 'B', text: '15.30 хаха' }] });
   await deny('vt_charms', { context: 'PRIVATE' });
   await deny('vt_meme', { context: marker });
   await deny('vt_meme', { question: 'Сбер', context: 'у меня' });

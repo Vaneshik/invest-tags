@@ -335,7 +335,7 @@ export function game({
         const proof = comment && q.kind === 'market' && !q.fact.void ? q.fact.proof : undefined;
         const actions = [
           mine,
-          ...(proof ? [view.button('Луна, жги', 'roast:' + q.message)] : []),
+          ...(proof ? [view.button('Хомяк, жги', 'roast:' + q.message)] : []),
           view.button('Ещё раунд', 'again:' + q.message),
         ];
         const finalCard = data => ({ ...view.result(q, q.fact, data), rows: [actions] });
@@ -416,12 +416,12 @@ export function game({
       if (last?.pollMessage !== Number(next[2]) || last.message !== m.message_id)
         return ack('Это старый раунд. Открой /quiz.');
       if (next[1] === 'roast') {
-        if (!comment || !last.proof) return ack('Луна уже ответила или сейчас недоступна.');
-        if (!comment(m, id, last.proof)) return ack('Луна занята. Попробуй через минуту.');
+        if (!comment || !last.proof) return ack('Хомяк уже ответил или сейчас недоступен.');
+        if (!comment(m, id, last.proof)) return ack('Хомяк занят. Попробуй через минуту.');
         edit(s => {
           delete s.lastRound.proof;
         });
-        return ack('Зовём Луну…');
+        return ack('Зовём Хомяка…');
       }
       if (current() || creating) return ack('Раунд уже открыт · /quiz');
       await ack('Собираю свечи…');

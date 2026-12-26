@@ -7,7 +7,7 @@ export const clean = s =>
 
 // Screen the complete selected text before it crosses the API boundary.
 // Never pass a Telegram message, sender, chat record or account object.
-export function sensitive(text, entities = []) {
+function protectedText(text, entities = []) {
   const compact = text.replace(/\s+/gu, '');
   return (
     entities.some(e =>
@@ -16,7 +16,14 @@ export function sensitive(text, entities = []) {
     /(?:https?:|www\.|t\.me\/|@|[\p{L}\d-]+\.[\p{L}]{2,}|[\w-]{25,})/iu.test(text) ||
     /(?:токен|token|парол|секретн.{0,6}ключ|api.?key|bearer|seed.?phrase|ключ.?api|sk-|t\.[\w.-]{8}|\d{7}|(?:\d[-()+.]?){9})/iu.test(
       compact
-    ) ||
+    )
+  );
+}
+
+export function sensitive(text, entities) {
+  const compact = text.replace(/\s+/gu, '');
+  return (
+    protectedText(text, entities) ||
     /(?:\/(?:info|status|profit|tokens|income|connect)|м[+−-]?\d+[.,]?\d*%г|₽|портфел|брокерск.{0,4}сч[её]т|сч[её]товврасч|twr|dietz|\d(?:руб|р\.|шт|акци|лот)|(?:30|365)дней.{0,14}%)/iu.test(
       compact
     ) ||
@@ -29,10 +36,14 @@ export function sensitive(text, entities = []) {
 
 // People describe holdings even without numbers or the word "portfolio".
 // These checks apply to incoming text and quotes, not to the model's own fiction.
-const reports = [
+const records = [
   /(?:account_?id|instrument_?uid|position_?uid|figi|totalamountportfolio|expectedyield|operation_type_|averagepositionprice|broker_?account|authorization|access_?token)/,
   /\b(?:my (?:portfolio|holdings|positions?|balance|shares?)|i (?:bought|sold|own|hold)|i['’]m (?:long|short))\b/,
   /активных токенов|счетов в расчете|финансовые (?:значки|ачивки)|сумма дневных|выписк|стоимость активов/,
+  /(?:·\s*|ачивка )(?:двойной плюс|на луну|купонщик|два источника|рантье|красный квартал|воскрешение)/,
+];
+const reports = [
+  ...records,
   /доходность у |закрыл[аи]? по |в плюс[еа]? за |моя средняя|средн(?:яя|юю) по|цен[аеу] входа|на руках|мне (?:пришл|капнул|упал|зачислил)/,
   /(?:получил[аи]?|пришл[иао]|прилетел[аио]?|упал[иао]|капнул[иао]) (?:купон|выплат|див)/,
   /(?:брокерск\p{L}*|на|со?|по|мой|твой|его|ее|ваш) счет(?:ах|ов|е|у|а)?(?!\p{L})|счет пополнен/u,
@@ -41,25 +52,66 @@ const reports = [
   // Don't depend on a list of issuers: "я теперь в Яндексе", "мы в металлургах".
   /(?<!\p{L})(?:я|мы|сижу|сидим) (?:(?:теперь|все еще|уже|целиком|сейчас|снова|опять|давно|по уши) ){0,2}в (?!(?:чате?|шоке|курсе|домике|деле|очках|эфире|теме)(?!\p{L}))\p{L}/u,
   /(?<!\p{L})(?:доля|вес|долю) .{0,42}(?:у меня|у нас|у него|у нее|у них|у тебя)(?!\p{L})/u,
-  /(?:·\s*|ачивка )(?:двойной плюс|на луну|купонщик|два источника|рантье|красный квартал|воскрешение)/,
   /(?:у (?:меня|нас|него|нее|тебя|них)) (?:все |половина |треть |четверть |часть |сейчас )?в \p{L}/u,
 ];
-const trade = [
+const actions = [
   /^(?:(?:до|от|за|при|вы|с)?купил|куплю|(?:до|от|за|по)?купаю|приобрел|набрал|затар|докинул|докидываю|вложил)/,
   /^(?:взял|переложил|перевел|(?:рас)?продал|прода[юм]|слил|докуп|держу|держим|пополнил|пополняю|вывел|вывожу)/,
   /^(?:усредн(?:ил|ял|яю|яем)|(?:за)?фиксирую|зафиксировал|(?:за)?шорчу|(?:за)?шортил|(?:за)?лонгую|лонговал)/,
+];
+const trade = [
+  ...actions,
   /^(?:иис$|депо$|депозит(?!ар)|баланс|остаток|купонщик|позици|лот(?:а|ов|ы|ами|ах)?$|шту[кч])/,
 ];
 const owner =
   /^(?:мне|меня|нас|него|нее|тебя|них|вас|мой|мои|мо[еяхйм]|моих|моя|наш[аи]?|его|ее|твои?|ваши?|половина|треть|четверть|весь|вся)$/;
 const asset =
-  /^(?:акци|бумаг|облиг|офз|сбер|газпром|газик|лукойл|яндекс|втб|роснефт|тикер|дол[яию]$|марж[аеуи]$|плеч|выплат|купон|дивы|дивиден|счет|кэш|деньг|плюс|минус|прибыл|убыт|доход|просад|лонг|шорт|инвестиц|фьюч|рубл|капитал|результат|[a-z]{2,6}$)/;
+  /^(?:акци|бумаг|облиг|офз|сбер|газпром|газп|газик|лукойл|яндекс|втб|роснефт|татнефт|фосагро|тикер|дол[яию]$|марж[аеуи]$|плеч|выплат|купон|дивы|дивиден|счет|кэш|деньг|плюс|минус|прибыл|убыт|доход|просад|лонг|шорт|инвестиц|фьюч|рубл|капитал|результат|[a-z]{2,6}$)/;
 const quantity =
   /^(?:\d+|одн[ауыо]|две|три|четыре|пять|шесть|семь|восемь|девять|десять|.*дцать|.*дцати|.*десят|сотн\p{L}*|сто|тысяч\p{L}*|миллион\p{L}*)$/u;
 // A whole, generic cartoon premise can contain a trade verb. No free slot
 // for a name, security, position or a second clause.
 const cartoon =
   /^(?:про )?(?:(?:то,? )?как )?(?:хомяка?|утк[ау]|быка?|медвед[ья])(?:,? котор(?:ый|ая))? (?:купила?|продала?|взяла?) (?:на (?:хаях|лоях|пике|дне|просадке|отскоке)|в руки ножницы)[!?.…]*$/u;
+
+// An explicit question can contain prices, dates, article numbers and market terms.
+// Quoted text and unsolicited chat still use the stricter privateInput below.
+export function privateQuestion(text, entities) {
+  const s = clean(text).toLowerCase().replaceAll('ё', 'е');
+  if (protectedText(s, entities) || records.some(rule => rule.test(s))) return true;
+  if (
+    /\/(?:status|income|connect|tokens|profit|info)|м[+−-]?\d+[.,]?\d*%\s*г|(?:30|365) дней.{0,16}%|(?:плюс|минус) .{0,14}(?:%|процент)|купонщик/u.test(
+      s
+    )
+  )
+    return true;
+  // A report or a position size has a label, unit, owner or transaction.
+  // A lone number, percentage, finance term or everyday verb is not enough.
+  if (
+    /\d/u.test(s) &&
+    /(?:доход|прибыл|баланс|убыт|счет|портфел|купоны?|дивиденды|twr|dietz)\s*[—:+−-]*\s*\d|[\d.,]+\s*(?:лота?|акций|штук|шт)(?!\p{L})/u.test(
+      s
+    )
+  )
+    return true;
+  if (/^(?:[a-z]{2,6}|яндекс|газпром|сбер|лукойл)\s+[+-]?\d+(?:[.,]\d+)?%?$/u.test(s)) return true;
+  const words = s.match(/[\p{L}\d]+/gu) ?? [];
+  const finance = words.some(
+    w =>
+      asset.test(w) ||
+      /^(?:депо|иис|портфел|энергетик|металлург|яш[ае]|усредн|шорчу|лонгую|лот[аы]?|хаях|лоях)/.test(w)
+  );
+  if (!finance && !/продал[аи]? все|(?:у меня|мой|моя) .{0,30}[%₽$€£¥₿]/u.test(s)) return false;
+  const personal = words.some(
+    w =>
+      owner.test(w) ||
+      actions.some(rule => rule.test(w)) ||
+      /^(?:я$|мы$|сижу|сидим|скинул|вышел|вышла|получил|прилетел|добавил|залетел)/.test(w)
+  );
+  return (
+    (personal || reports.some(rule => rule.test(s)) || /(?:акций|лотов|бумаг) /u.test(s)) && privateInput(s)
+  );
+}
 
 export function privateInput(text, entities) {
   const s = clean(text).toLowerCase().replaceAll('ё', 'е');
@@ -117,7 +169,7 @@ export function safeLine(answer, max) {
   if (
     !text ||
     text.length > max ||
-    sensitive(text) ||
+    protectedText(text) ||
     offTopic.test(text) ||
     /(?<!\p{L})(?:купи|покупай|продай|продавай|вложи|бери|заходи)(?:те)?(?!\p{L})|с плечом|весь депозит|на всю котлету|гарантир|точно.{0,30}%|\/\w+/iu.test(
       text

@@ -90,7 +90,7 @@ async function main() {
           autoDir: process.env.LUNA_ASIDES === '1' ? dir : undefined,
         });
       } catch {
-        console.warn('Луна в чате отключена. Проверьте подключение ключа OpenAI.');
+        console.warn('Хомяк в чате отключён. Проверьте подключение ключа OpenAI.');
       }
     }
     const key = readKey(secret('key'));
@@ -166,7 +166,7 @@ async function main() {
         else
           await tg('answerCallbackQuery', {
             callback_query_id: u.callback_query.id,
-            text: 'Луна отключена.',
+            text: 'Хомяк отключён.',
           });
         return;
       }

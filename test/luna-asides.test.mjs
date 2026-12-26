@@ -124,7 +124,7 @@ test('spontaneous replies wait for an actual pause and share only four text frag
   assert.equal(body.disable_notification, true);
   assert.equal(body.protect_content, true);
   assert.equal(body.message_thread_id, 817);
-  assert.equal(body.text, '🌙 ' + witty.punch);
+  assert.equal(body.text, '🐹 ' + witty.punch);
   assert.deepEqual(body.reply_parameters, { message_id: 705, allow_sending_without_reply: false });
   assert.deepEqual(readdirSync(f.dir), ['luna-asides.json']);
   const state = JSON.parse(readFileSync(f.path, 'utf8'));
@@ -177,9 +177,9 @@ test('passive listening must be configured separately from direct questions', as
   await f.tick();
   assert.equal(f.calls.length, 0);
   assert.deepEqual(readdirSync(f.dir), []);
-  assert.match(await f.command('/luna режим'), /не вмешиваюсь/);
+  assert.match(await f.command('/hamster режим'), /не вмешиваюсь/);
   f.answer = { answer: 'это стакан или уже аквариум?' };
-  assert.match(await f.command('луна, что за плита?'), /аквариум/);
+  assert.match(await f.command('хомячок, что за плита?'), /аквариум/);
   assert.equal(f.calls.length, 1);
 });
 
@@ -431,26 +431,26 @@ test('quiet hours in Moscow apply before review and again before publishing', as
 test('any member can immediately mute. Only an admin can re-enable or switch off across restart', async t => {
   const f = fixture(t);
   f.answer = { answer: 'клиринг с сюрпризом' };
-  await f.command('Луна, привет');
-  assert.match(await f.command('Луна, тише!'), /Сутки/);
+  await f.command('Хомяк, привет');
+  assert.match(await f.command('Хомяк, тише!'), /Сутки/);
   f.restart();
-  assert.match(await f.command('/luna режим'), /Молчу до/);
-  assert.match(await f.command('/luna вкл'), /админ/);
+  assert.match(await f.command('/hamster режим'), /Молчу до/);
+  assert.match(await f.command('/hamster вкл'), /админ/);
   await f.tick(12 * 60000);
   f.burst();
   await f.tick();
   assert.equal(f.calls.length, 1);
-  assert.match(await f.command('Луна, где свечи?'), /клиринг/);
+  assert.match(await f.command('Хомяк, где свечи?'), /клиринг/);
   assert.equal(f.calls.length, 2);
-  assert.match(await f.command('/luna вкл', 4), /вклиниваться/);
-  assert.match(await f.command('/luna выкл', 4), /выключены/);
+  assert.match(await f.command('/hamster вкл', 4), /вклиниваться/);
+  assert.match(await f.command('/hamster выкл', 4), /выключены/);
   f.restart();
   await f.tick(24 * hour);
   f.burst();
   await f.tick();
   assert.equal(f.calls.length, 2);
-  assert.match(await f.command('/luna режим'), /отключены/);
-  await f.command('/luna вкл', 4);
+  assert.match(await f.command('/hamster режим'), /отключены/);
+  await f.command('/hamster вкл', 4);
   await f.tick(11 * 60000);
   f.answer = witty;
   f.burst();
@@ -461,14 +461,14 @@ test('any member can immediately mute. Only an admin can re-enable or switch off
 test('the charm menu describes passive use of chat only while the feature is enabled', async t => {
   const f = fixture(t);
   f.answer = { duck: 'Утка утащит плиту.', candle: 'Свеча в стакане.', hamster: 'Шерсть отрастёт.' };
-  const menu = await f.command('/luna');
+  const menu = await f.command('/hamster');
   assert.match(menu, /4 реплики/);
-  assert.match(menu, /Луна, тише/);
-  await f.command('Луна, тише', 2);
+  assert.match(menu, /Хомяк, тише/);
+  await f.command('Хомяк, тише', 2);
   await f.tick(6000);
-  const quiet = await f.command('/luna');
+  const quiet = await f.command('/hamster');
   assert.match(quiet, /OpenAI/);
-  assert.doesNotMatch(quiet, /4 реплики|Луна, тише/);
+  assert.doesNotMatch(quiet, /4 реплики|Хомяк, тише/);
   assert.equal(f.calls.length, 2);
 });
 
@@ -480,7 +480,7 @@ test('a direct call cancels an in-flight aside and pauses the next conversation'
   });
   f.burst();
   t.mock.timers.tick(8000);
-  assert.ok(f.say('Луна, тише'));
+  assert.ok(f.say('Хомяк, тише'));
   release();
   await f.bot.drain();
   assert.equal(f.calls.length, 1);
@@ -506,7 +506,7 @@ test('duplicate poses still produce two distinct panels in one request, with the
       setup: 'Вышла по лучшей цене',
       punch: 'Для тех, кто остался',
     };
-    assert.ok(f.say('Луна, мем'));
+    assert.ok(f.say('Хомяк, мем'));
     await f.bot.drain();
     assert.equal(f.calls.length, i + 1);
     assert.equal(f.out.at(-1).op, 'sendPhoto');
@@ -531,7 +531,7 @@ test('manual meme on a reply sends a PNG, its follow-up uses only generated capt
     from: { id: 3, username: 'PRIVATE' },
     text: 'Стрижка хомяков на вечерке',
   };
-  assert.ok(f.say('луна вкинь мем', 1, { reply_to_message: peer }));
+  assert.ok(f.say('хомячок вкинь мем', 1, { reply_to_message: peer }));
   await f.bot.drain();
   assert.equal(f.calls[0].text.format.name, 'vt_meme');
   assert.equal(f.calls.length, 1);
@@ -556,7 +556,7 @@ test('manual meme on a reply sends a PNG, its follow-up uses only generated capt
     context: comic.setup + '\n' + comic.punch,
   });
   assert.doesNotMatch(JSON.stringify(f.calls), /PRIVATE/);
-  assert.equal(f.out.at(-1).body.text, '🌙 ' + f.answer.answer);
+  assert.equal(f.out.at(-1).body.text, '🐹 ' + f.answer.answer);
 });
 
 test('broken mute state fails closed without disabling explicit calls', async t => {
@@ -566,9 +566,9 @@ test('broken mute state fails closed without disabling explicit calls', async t 
   f.burst();
   await f.tick();
   assert.equal(f.calls.length, 0);
-  assert.match(await f.command('/luna режим'), /не вмешиваюсь/);
+  assert.match(await f.command('/hamster режим'), /не вмешиваюсь/);
   f.answer = { answer: 'я тут' };
-  assert.match(await f.command('Луна, привет'), /я тут/);
+  assert.match(await f.command('Хомяк, привет'), /я тут/);
   assert.equal(readFileSync(f.path, 'utf8'), 'invalid');
 });
 

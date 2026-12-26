@@ -1,13 +1,13 @@
 import { randomInt } from 'node:crypto';
 import { askLuna } from '../luna/api.mjs';
-import { clean, privateInput, safeLine } from '../luna/lines.mjs';
+import { clean, privateInput, privateQuestion, safeLine } from '../luna/lines.mjs';
 import { asides } from '../luna/asides.mjs';
 import { comedy, voice, chooseMood, moodField, reactions } from '../luna/comedy.mjs';
 import { pngForm } from '../transport.mjs';
 
 const instructions = [
-  'Если реально просят объяснить понятие или как что-то работает, ответь точно и простыми словами в одном-двух предложениях. Без шутки, mood=moon. Если спрашивают свежие данные, честно скажи, что их не видишь.',
-  'Если уже шутят, не отвечай как ассистент. Подыграй. Скажи только короткую ответную реплику, до 14 слов. Вопрос и так виден над ответом. Держись сюжета и продолжай его буквально на один шаг, с понятной связью с биржей. Одна меткая деталь, которая перевернёт ситуацию. Проверяй здравый смысл. Если поменять героев местами или заменить любое слово на «комиссия» и смысл не изменится, это плохая шутка. Избегай случайных сочетаний слов, отвлечённых образов и смешивания тем. Никаких «зато», «похоже», морали, приветствий и послесловий.',
+  'Если просят объяснить понятие, статью закона или как что-то работает, ответь точно и простыми словами в одном-двух предложениях. Без шутки, mood=hamster. При реальной правовой проблеме не делай выводов по одному номеру статьи. Уточни, какой документ пришёл, без имён и реквизитов. Не выдумывай санкций и сроков. Если спрашивают свежие данные, честно скажи, что их не видишь.',
+  'Если спрашивают, кто ты, ответь за Хомяка одной смешной деталью из жизни после стрижки. Если уже шутят, подыграй от первого лица. Скажи только короткую ответную реплику, до 14 слов. Вопрос и так виден над ответом. Держись сюжета и продолжай его буквально на один шаг, с понятной связью с биржей. Одна меткая деталь, которая перевернёт ситуацию. Проверяй здравый смысл. Если поменять героев местами или заменить любое слово на «комиссия» и смысл не изменится, это плохая шутка. Избегай случайных сочетаний слов, отвлечённых образов и смешивания тем. Никаких «зато», «похоже», морали, приветствий и послесловий.',
   'Примеры приёма для других ситуаций. Не копируй.',
   '— бот умеет торговать за меня?',
   '— да, можешь даже на работе не отвлекаться на убытки',
@@ -21,9 +21,9 @@ const instructions = [
   '— вставай, уже исполнились',
 ].join(' ');
 const fortunes = [
-  'Придумай абсурдную примету по поведению хомяков на вечерке Мосбиржи.',
+  'Из-за какой мелочи ты понял, что на вечерке Мосбиржи сегодня опять бреют тебя?',
   'В чате все внезапно стали долгосрочными инвесторами. Догадайся по какой биржевой мелочи.',
-  'Вкинь сухую шутку о том, как частник пытался обхитрить дивидендный гэп.',
+  'Расскажи, как ты пытался обхитрить дивидендный гэп и остался без шерсти.',
   'Предскажи ближайший час на Мосбирже по абсурдному индикатору собственного изобретения.',
 ];
 const schema = {
@@ -40,7 +40,7 @@ const oracle = {
   properties: { duck: { type: 'string' }, candle: { type: 'string' }, hamster: { type: 'string' } },
 };
 const reading = [
-  'Три разных биржевых микропрогноза на сегодня. По одной фразе до 85 знаков, в каждом узнаваемая до боли подробность из жизни трейдера. Пиши как близкому приятелю. duck — слух из Пульса. candle — ложный пробой. hamster — поредеет шерсть у хомяка. Не обязательно называть сам талисман. Избегай выдуманных новостей, команд, офисных и кухонных тем, поэтических образов, в каждой шутке должна быть конкретная биржевая деталь. Пример уровня «через минуту после твоего стопа акцию включат в лидеры роста». Не повторяй.',
+  'Три разных биржевых микропрогноза на сегодня. По одной фразе до 85 знаков, в каждом узнаваемая до боли подробность из жизни трейдера. Пиши как близкому приятелю. duck — слух из Пульса. candle — ложный пробой. hamster — твоя личная примета после очередной стрижки у брокера, от первого лица. Не обязательно называть сам талисман. Избегай выдуманных новостей, команд, офисных и кухонных тем, поэтических образов, в каждой шутке должна быть конкретная биржевая деталь. Пример уровня «через минуту после твоего стопа акцию включат в лидеры роста». Не повторяй.',
 ].join(' ');
 
 const controls = new Map([
@@ -54,10 +54,10 @@ const controls = new Map([
 
 function extract(m, me, ownReply, picture) {
   const text = m.text.trim();
-  const command = text.match(/^\/luna(?:@(\w+))?(?:\s+|$)/i);
+  const command = text.match(/^\/(?:hamster|luna)(?:@(\w+))?(?:\s+|$)/i);
   const mention = text.match(/^@(\w+)(?=[\s,!:?]|$)[\s,!:?]*/);
   const vocative = text.match(
-    /^луна(?:$|\s*[,!?…:—-]+\s*|\s+(?=(?:что|ч[её]|как|почему|скажи|дай|расскажи|когда|где|кто|пошути|придумай|жги|привет|го|[св]?кинь|оцени|мем(?:чик)?|сделай|нарисуй|запили|сгенерируй|тише|помолчи|пауза)(?!\p{L})))/iu
+    /^(?:хомя(?:к|чок)|луна)(?!\s*,\s*(?:котор\p{L}*|как и|он же)(?!\p{L}))(?:$|\s*[,!?…:—-]+\s*|\s+(?=(?:что|ч[её]|как|почему|скажи|дай|расскажи|когда|где|кто|пошути|придумай|жги|привет|го|[св]?кинь|оцени|мем(?:чик)?|сделай|нарисуй|запили|сгенерируй|тише|помолчи|пауза|режим|вкл|выкл|ты|тебя|гадание|погадай)(?!\p{L})))/iu
   );
   const address = command?.[1] ?? mention?.[1];
   if (address && address.toLowerCase() !== me.username.toLowerCase()) return;
@@ -73,9 +73,10 @@ function extract(m, me, ownReply, picture) {
   if (question.length > 600) return { notice: 'Сократи вопрос до 600 знаков.' };
   if (m.has_protected_content && (question || m.reply_to_message || m.quote))
     return { notice: 'Защищённые сообщения в ИИ не отправляю.' };
-  if (privateInput(question, m.entities))
-    return { notice: 'Не отправила в ИИ. Спроси без личных данных, сумм и позиций.' };
+  if (privateQuestion(question, m.entities))
+    return { notice: 'Не отправил в ИИ. Убери ключи, ссылки или данные счёта.' };
   const reply = m.reply_to_message;
+  const ownText = ownReply || reply?.from?.id === m.from.id;
   let context;
   if (reply || m.external_reply || m.quote) {
     if (ownReply && picture) context = picture;
@@ -100,7 +101,7 @@ function extract(m, me, ownReply, picture) {
         excerpt &&
         reply.entities?.some(e => ['spoiler', 'text_mention', 'phone_number', 'email'].includes(e.type))
       )
-        return { notice: 'Не отправила в ИИ. Спроси отдельно, без скрытого текста и контактов.' };
+        return { notice: 'Не отправил в ИИ. Спроси отдельно, без скрытого текста и контактов.' };
       if (excerpt && (!excerpt.text || !reply.text.includes(excerpt.text)))
         return { notice: 'Не вижу эту цитату в сообщении. Выдели её заново.' };
       context = clean(
@@ -109,17 +110,19 @@ function extract(m, me, ownReply, picture) {
     }
     if (!context || context.length > 600)
       return { notice: 'Выдели фрагмент до 600 знаков и ответь на него.' };
+    const check = ownText ? privateQuestion : privateInput;
     if (
-      privateInput(context, m.quote?.is_manual ? m.quote.entities : reply.entities) ||
-      (question && privateInput(context + ' ' + question))
+      check(context, m.quote?.is_manual ? m.quote.entities : reply.entities) ||
+      (question && privateQuestion(context + ' ' + question))
     )
-      return { notice: 'Не отправила в ИИ. Выдели короткую цитату без личных данных, сумм и позиций.' };
+      return { notice: 'Не отправил в ИИ. Выдели короткую цитату без личных данных, сумм и позиций.' };
   }
-  if (meme)
-    return { meme: true, input: { ...(question ? { question } : {}), ...(context ? { context } : {}) } };
-  if (command && !question && !context) return { oracle: true, task: reading };
+  const quoted = !context ? {} : ownText ? { ownText: context } : { context };
+  if (meme) return { meme: true, input: { ...(question ? { question } : {}), ...quoted } };
+  if (((command && !question) || /^(?:гадание|погадай)[!?.]*$/iu.test(question)) && !context)
+    return { oracle: true, task: reading };
   if (!question && !context) return { task: fortunes[randomInt(fortunes.length)] };
-  return { input: { question: question || 'Прокомментируй с юмором.', context } };
+  return { input: { question: question || 'Прокомментируй с юмором.', ...quoted } };
 }
 
 export function createLunaChat({ tg, group, me, key, request = fetch, now = Date.now, autoDir, emoji }) {
@@ -133,13 +136,13 @@ export function createLunaChat({ tg, group, me, key, request = fetch, now = Date
   async function send(target, text, buttons, mood) {
     const body = {
       ...target,
-      text: '🌙 ' + text,
+      text: '🐹 ' + text,
       protect_content: true,
       link_preview_options: { is_disabled: true },
       ...(buttons ? { reply_markup: { inline_keyboard: [buttons] } } : {}),
     };
     if (!emoji?.size) return tg('sendMessage', body);
-    const sign = Object.hasOwn(reactions, mood) && emoji.has(reactions[mood]) ? reactions[mood] : '🌙';
+    const sign = Object.hasOwn(reactions, mood) && emoji.has(reactions[mood]) ? reactions[mood] : '🐹';
     const id = emoji.get(sign);
     const decorated = { ...body };
     if (id) {
@@ -185,7 +188,7 @@ export function createLunaChat({ tg, group, me, key, request = fetch, now = Date
           ),
       });
     } catch {
-      console.warn('Не удалось открыть настройки автоматических реплик Луны. Они отключены.');
+      console.warn('Не удалось открыть настройки автоматических реплик Хомяка. Они отключены.');
     }
   async function respond(target, { text, image, mood }, choices) {
     let sent;
@@ -219,7 +222,7 @@ export function createLunaChat({ tg, group, me, key, request = fetch, now = Date
     if (payload.control)
       return send(
         target,
-        auto ? await auto.control(payload.control, user) : 'Сама в разговоры не вмешиваюсь.'
+        auto ? await auto.control(payload.control, user) : 'Сам в разговоры не вмешиваюсь.'
       );
     if (payload.notice) return send(target, payload.notice);
     const { reply_parameters, ...where } = target;
@@ -253,8 +256,8 @@ export function createLunaChat({ tg, group, me, key, request = fetch, now = Date
         choices = oracle.required.map(k => safeLine(result[k], 170));
         if (choices.some(Boolean))
           text =
-            'Выбирай талисман. Прогноз увидишь только ты.\n\nХочешь картинку — «Луна, мем». В OpenAI уходит вопрос и текст реплая.' +
-            (auto?.enabled() ? '\nДля автошуток — 4 реплики. Пауза — «Луна, тише».' : '');
+            'Меня уже побрили. Тебе погадать?\nВыбирай талисман. Прогноз увидишь только ты.\n\n«Хомячок, мем» — картинка по реплаю. В OpenAI уходит вопрос и текст реплая.' +
+            (auto?.enabled() ? '\nДля автошуток — 4 реплики. Пауза — «Хомяк, тише».' : '');
       } else {
         text = safeLine(result.answer, 320);
         mood = result.mood;
@@ -317,7 +320,7 @@ export function createLunaChat({ tg, group, me, key, request = fetch, now = Date
       const text =
         valid && card.choices[i]
           ? charms[i] + '\n\n' + card.choices[i]
-          : 'Гадание закончилось. Открой /luna заново.';
+          : 'Гадание закончилось. Открой /hamster заново.';
       return tg('answerCallbackQuery', { callback_query_id: q.id, text, show_alert: true, cache_time: 0 });
     },
     handle(m) {
@@ -357,7 +360,7 @@ export function createLunaChat({ tg, group, me, key, request = fetch, now = Date
       if (String(m.chat.id) !== group || m.from?.id !== me.id || typeof proof !== 'string') return;
       return launch(m, id, {
         input: { result: proof },
-        task: 'Пошути одной строкой до 130 знаков над итогом игры по публичной динамике цены. Найди один контраст или движение и представь его глазами биржевого хомяка. Не перечисляй цифры и не объявляй победителей.',
+        task: 'Пошути одной строкой до 130 знаков над итогом игры по публичной динамике цены. Найди один контраст или движение и пошути от первого лица, как будто этот разворот снова оставил тебя без шерсти. Не перечисляй цифры и не объявляй победителей.',
       });
     },
     clear: () => auto?.clear(),

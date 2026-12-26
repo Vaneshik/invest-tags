@@ -33,7 +33,7 @@ function story({ title, url, source, time, why }, iconFor) {
 export function newsView({ items }, iconFor = icon => icon) {
   const lines = [iconFor('🦆') + ' <b>Чё по рынку за сутки?</b>', ...items.map(item => story(item, iconFor))];
   if (!items.length) lines.push('За сутки важных новостей не нашлось.');
-  if (items.some(i => i.why)) lines.push('<i>Аннотации · Luna</i>');
+  if (items.some(i => i.why)) lines.push('<i>Аннотации · Хомяк (ИИ)</i>');
   return {
     text: lines.join('\n\n'),
     parse_mode: 'HTML',
