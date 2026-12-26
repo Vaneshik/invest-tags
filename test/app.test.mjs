@@ -753,7 +753,7 @@ test('private info shows the profile, calculation time and financial visibility 
   await f.app.setInfoBadges(f.id, await f.app.accountAwards(f.id));
   await f.command('/info');
   assert.match(f.last().text, /ачивки в группе · включены/);
-  assert.match(f.last().text, /Стипендия/);
+  assert.match(f.last().text, /Два источника/);
   assert.ok(f.messages.every(m => m.chat_id === f.id));
 });
 
@@ -789,8 +789,8 @@ test('group info shows only the sender’s visible game record and cached TWR', 
     );
   await f.app.groupMessage(msg);
   assert.match(f.last().text, /№1 · \+10 очк\. · попаданий 5\/5/);
-  assert.match(f.last().text, /Допуск к лабе/);
-  assert.match(f.last().text, /Батя потока/);
+  assert.match(f.last().text, /Первый тик/);
+  assert.match(f.last().text, /Хозяин стакана/);
   assert.doesNotMatch(f.last().text, /Другой|счет|токен|%/i);
   await f.submit([A]);
   const reads = f.reads.length;
@@ -807,7 +807,7 @@ test('group info shows only the sender’s visible game record and cached TWR', 
   assert.ok(f.last().protect_content);
   assert.match(f.last().text, /📈 30 дней — \+5.55%/);
   assert.match(f.last().text, /365 дней — \+9.99%/);
-  assert.match(f.last().text, /Автомат/);
+  assert.match(f.last().text, /Три зелёных/);
   assert.doesNotMatch(
     JSON.stringify(f.last()),
     /99999|77777|₽|Воскрешение|Двойной плюс|unit-only|Счетов|Другой/
@@ -873,25 +873,25 @@ test('financial badges are opt-in, refreshed with the portfolio and never publis
   const first = await f.app.accountAwards(f.id);
   assert.ok(first.earned.includes('stipend'));
   await group('/info');
-  assert.doesNotMatch(f.last().text, /Стипендия|Купонщик/);
+  assert.doesNotMatch(f.last().text, /Два источника|Купонщик/);
   assert.equal(await f.app.setInfoBadges(f.id, first), true);
   assert.equal(f.app.awardCurrent(f.id, first.revision), false);
   const reads = f.reads.length;
   await group('/info');
-  assert.match(f.last().text, /Купонщик\nСтипендия/);
+  assert.match(f.last().text, /Купонщик\nДва источника/);
   assert.doesNotMatch(f.last().text, /₽|токен|счет|unit-only|За 30 дней пришли/i);
   assert.equal(f.reads.length, reads);
   await group('/profit');
-  assert.doesNotMatch(f.last().text, /Стипендия|Купонщик/);
+  assert.doesNotMatch(f.last().text, /Два источника|Купонщик/);
   assert.ok((await f.app.accountAwards(f.id)).shared);
   await f.due();
   await group('/info');
-  assert.match(f.last().text, /Стипендия/);
+  assert.match(f.last().text, /Два источника/);
   const profile = f.db.get(f.id);
   profile.history.at(-1).time -= 2 * DAY;
   f.db.put(f.id, profile);
   await group('/info');
-  assert.doesNotMatch(f.last().text, /Стипендия|Купонщик/);
+  assert.doesNotMatch(f.last().text, /Два источника|Купонщик/);
   assert.deepEqual(await f.app.accountAwards(f.id), { unavailable: true, shared: true });
   f.offline.add(AB);
   assert.equal(await f.app.setInfoBadges(f.id, null), true);
@@ -899,7 +899,7 @@ test('financial badges are opt-in, refreshed with the portfolio and never publis
   f.offline.clear();
   await f.due();
   await group('/info');
-  assert.doesNotMatch(f.last().text, /Стипендия|Купонщик/);
+  assert.doesNotMatch(f.last().text, /Два источника|Купонщик/);
 });
 
 test('a different token invalidates consent and any pending preview', async t => {

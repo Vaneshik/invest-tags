@@ -1,82 +1,6 @@
-import { crc32, deflateSync } from 'node:zlib';
+import { bitmap } from '../pixels.mjs';
 
-// Compact pixel lettering keeps the chart independent of system fonts.
-const glyphs = {
-  0: '0e11131519110e',
-  1: '040c040404040e',
-  2: '0e11010204081f',
-  3: '1e01010e01011e',
-  4: '02060a121f0202',
-  5: '1f10101e01011e',
-  6: '0e10101e11110e',
-  7: '1f010204080808',
-  8: '0e11110e11110e',
-  9: '0e11110f01010e',
-  A: '0e11111f111111',
-  B: '1e11111e11111e',
-  C: '0f10101010100f',
-  D: '1e11111111111e',
-  E: '1f10101e10101f',
-  F: '1f10101e101010',
-  G: '0f10101711110f',
-  H: '1111111f111111',
-  I: '0e04040404040e',
-  J: '0702020212120c',
-  K: '11121418141211',
-  L: '1010101010101f',
-  M: '111b1515111111',
-  N: '11191915131311',
-  O: '0e11111111110e',
-  P: '1e11111e101010',
-  Q: '0e11111115120d',
-  R: '1e11111e141211',
-  S: '0f10100e01011e',
-  T: '1f040404040404',
-  U: '1111111111110e',
-  V: '11111111110a04',
-  W: '11111115151b11',
-  X: '11110a040a1111',
-  Y: '11110a04040404',
-  Z: '1f01020408101f',
-  И: '11111315191111',
-  С: '0f10101010100f',
-  Т: '1f040404040404',
-  О: '0e11111111110e',
-  Р: '1e11111e101010',
-  Я: '0f11110f050911',
-  Г: '1f101010101010',
-  М: '111b1515111111',
-  Н: '1111111f111111',
-  К: '11121418141211',
-  '%': '19190204081313',
-  '+': '0004041f040400',
-  '-': '0000001f000000',
-  ':': '00040400040400',
-  '.': '00000000000c0c',
-};
-const width = 1000,
-  stride = width * 3 + 1;
-function chunk(type, bytes) {
-  const part = Buffer.alloc(bytes.length + 12);
-  part.writeUInt32BE(bytes.length);
-  part.write(type, 4);
-  bytes.copy(part, 8);
-  part.writeUInt32BE(crc32(part.subarray(4, -4)), part.length - 4);
-  return part;
-}
-function png(rgb) {
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(width);
-  header.writeUInt32BE(rgb.length / stride, 4);
-  header[8] = 8;
-  header[9] = 2;
-  return Buffer.concat([
-    Buffer.from('89504e470d0a1a0a', 'hex'),
-    chunk('IHDR', header),
-    chunk('IDAT', deflateSync(rgb)),
-    chunk('IEND', Buffer.alloc(0)),
-  ]);
-}
+const width = 1000;
 const stamp = t => new Date(t + 10800000).toISOString().slice(11, 16);
 const signed = (v, precision = 2) => {
   const places = v && Math.abs(v) < 0.005 ? 3 : precision;
@@ -124,7 +48,7 @@ function headline({ rect, text }, { ticker, price, currency }) {
   if (currency) text(priceX + 6 * size * value.length + 16, 33, currency, 4, muted);
   rect(774, 20, 98, 54, grid);
   text(796, 30, 'M1', 5, white);
-  const palette = { r: 0xfa1649, d: 0xc90a38, h: 0xff6977, k: 0x030711, w: white, y: yellow, o: 0xf5891e };
+  const palette = { r: 0xffda27, d: 0xefa415, h: 0xfff597, k: 0x030711, w: white, y: yellow, o: 0xed610b };
   duck.forEach((row, i) =>
     [...row].forEach((key, j) => {
       if (key !== ' ') rect(900 + j * 4, 20 + i * 4, 4, 4, palette[key]);
@@ -201,30 +125,13 @@ export function chartImage({ lines, start, end, result, limit = 0, hit }) {
   const candles = single && lines[0].bars?.length;
   const floor = candles ? 606 : bottom;
   const height = floor + 96;
-  const rgb = Buffer.alloc(height * stride);
-  function rect(x, y, w, h, color) {
-    for (let i = Math.max(0, y); i < Math.min(height, y + h); i++)
-      for (let j = Math.max(0, x); j < Math.min(width, x + w); j++)
-        rgb.writeUIntBE(color, i * stride + 1 + j * 3, 3);
-  }
-  function text(x, y, string, size, color) {
-    for (const c of string) {
-      const glyph = glyphs[c];
-      if (glyph)
-        for (let row = 0; row < 7; row++) {
-          const bits = parseInt(glyph.slice(2 * row, 2 * row + 2), 16);
-          for (let col = 0; col < 5; col++)
-            if (bits & (16 >> col)) rect(x + col * size, y + row * size, size, size, color);
-        }
-      x += 6 * size;
-    }
-  }
+  const ctx = bitmap(width, height);
+  const { rect, text } = ctx;
   function segment(x, y, a, b, color) {
     const n = Math.max(1, Math.abs(x - a), Math.abs(y - b));
     for (let i = 0; i <= n; i++)
       rect(Math.round(x + ((a - x) * i) / n) - 3, Math.round(y + ((b - y) * i) / n) - 3, 7, 7, color);
   }
-  const ctx = { rect, text };
   rect(0, 0, width, height, bg);
   rect(left, 90, 936, 2, grid);
   const span = Math.round((end - start) / 60000);
@@ -238,7 +145,7 @@ export function chartImage({ lines, start, end, result, limit = 0, hit }) {
   const y = axes(ctx, values, limit, single ? lines[0].points.at(-1) : null, floor);
   if (candles) {
     drawCandles(ctx, lines[0].bars, y, hit, floor);
-    return png(rgb);
+    return ctx.png();
   }
   const x = (i, n) => Math.round(left + ((right - left) * i) / (n - 1));
   for (const [k, { ticker, points }] of lines.entries()) {
@@ -262,5 +169,5 @@ export function chartImage({ lines, start, end, result, limit = 0, hit }) {
       rect(x(hit, points.length) - 4, y(points[hit]) - 4, 9, 9, 0x0d1520);
     }
   }
-  return png(rgb);
+  return ctx.png();
 }

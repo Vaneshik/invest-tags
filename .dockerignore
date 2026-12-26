@@ -1,5 +1,6 @@
 **
 !src/**/*.mjs
+!src/luna/reactions.png
 !src/certs/tbank-root.pem
 !public/index.html
 !public/link.js

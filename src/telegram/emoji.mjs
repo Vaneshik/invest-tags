@@ -7,7 +7,7 @@ const buttons = new Map([
   ['method', '💻'],
   ['help', '❓'],
   ['guide', '📕'],
-  ['g:card', '🎓'],
+  ['g:card', '🔮'],
   ['g:top:all:0', '🏆'],
   ['g:money', '💎'],
 ]);

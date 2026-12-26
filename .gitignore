@@ -13,6 +13,7 @@ pre-v2/
 *.sqlite*
 *.db*
 quiz.enc*
+luna-asides.json*
 *.dump
 *.log
 

@@ -166,9 +166,9 @@ test('top, badge progress and direct links work in DMs without a portfolio. Grou
   assert.equal(f.calls.at(-1).op, 'editMessageText');
   assert.match(f.last().text, /30 дней/);
   await f.click('all');
-  assert.match(f.last().text, /✓ Допуск к лабе/);
+  assert.match(f.last().text, /✓ Первый тик/);
   await f.run(command('/badges'));
-  assert.match(f.last().text, /Допуск к лабе/);
+  assert.match(f.last().text, /Первый тик/);
   assert.doesNotMatch(f.last().text, /Саша|✓|Двойной плюс|Купонщик/);
   assert.equal(f.last().reply_markup.inline_keyboard[0][1].url, 'https://t.me/TestBot?start=badges');
   assert.equal(f.financeCalls, 0);
@@ -253,7 +253,7 @@ test('stopPoll counts settle even when the automatic closed poll update never ar
   f.stopped = closed([1, 0, 0]).poll;
   await f.app.check();
   assert.equal(f.store.read().players[1].all.points, 2);
-  assert.match(JSON.stringify(f.app.publicProfile(1)), /Допуск к лабе/);
+  assert.match(JSON.stringify(f.app.publicProfile(1)), /Первый тик/);
   assert.equal(f.financeCalls, 0);
   assert.equal(f.store.read().current, null);
 });

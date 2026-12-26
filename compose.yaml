@@ -30,6 +30,7 @@ services:
       DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
       EMOJI_PACK: ${EMOJI_PACK:-}
       LUNA_CHAT: ${LUNA_CHAT:-0}
+      LUNA_ASIDES: ${LUNA_ASIDES:-0}
       CHAT_ID: ${CHAT_ID:-}
       OWNER_ID: ${OWNER_ID:-}
       OWNER_LINK_HASH: ${OWNER_LINK_HASH:-}

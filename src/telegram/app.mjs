@@ -395,7 +395,11 @@ export function createApp({
 
   async function navigate(id, command, messageId) {
     if (command === 'luna' && withLuna)
-      return tell(id, 'Луна отвечает в группе. Напиши «Луна, дай прогноз на дедлайн» или /luna.', back);
+      return tell(
+        id,
+        'Луна отвечает в группе. Напиши «Луна, что там на вечерке?» или ответь «Луна, мем» на сообщение.',
+        back
+      );
     if (command === 'help') return display(id, help(withLuna, !!news), messageId);
     if (Object.hasOwn(guides, command)) return display(id, guides[command], messageId);
     if (command === 'connect' || command === 'add') return issue(id);

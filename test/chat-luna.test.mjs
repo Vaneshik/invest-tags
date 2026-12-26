@@ -14,7 +14,7 @@ const message = (text, extra = {}) => ({
   sender_tag: 'PRIVATE_TAG',
   ...extra,
 });
-const joke = 'Свеча ушла на пересдачу.';
+const joke = 'зелёная свеча оказалась кнопкой пополнения.';
 function fixture() {
   const calls = [],
     out = [],
@@ -75,12 +75,14 @@ test('Luna never watches unrelated chat or forwards identity, metadata and accou
     assert.equal(await f.ask(msg), false);
   assert.equal(f.calls.length, 0);
   assert.equal(f.out.length, 0);
-  assert.ok(await f.ask(message('Луна, как там лаба?', { message_thread_id: 22, is_topic_message: true })));
+  assert.ok(
+    await f.ask(message('Луна, как там вечерка?', { message_thread_id: 22, is_topic_message: true }))
+  );
   const [{ url, params, body }] = f.calls;
   assert.equal(url, 'https://api.openai.com/v1/responses');
   assert.equal(params.redirect, 'error');
   assert.equal(body.store, false);
-  assert.deepEqual(JSON.parse(body.input), { question: 'как там лаба?' });
+  assert.deepEqual(JSON.parse(body.input), { question: 'как там вечерка?' });
   assert.doesNotMatch(params.body, /PRIVATE|fake-key|10012/);
   const [msg] = f.out;
   assert.equal(msg.chat_id, group);
@@ -94,8 +96,8 @@ test('casual calls without commas work, while similar words do not trigger a res
   const f = fixture();
   for (const text of ['Луна горит', 'Луна чёткая', 'Луна кактус', 'Луна приветов не шлёт'])
     assert.equal(await f.ask(message(text)), false);
-  f.reply = 'собери лабу, пока свеча не погасла.';
-  for (const [i, text] of ['луна жги', 'Луна чё там?', 'ЛУНА привет!', 'луна вкинь мем'].entries()) {
+  f.reply = 'собери все стопы, пока стакан не опустел.';
+  for (const [i, text] of ['луна жги', 'Луна чё там?', 'ЛУНА привет!', 'луна вкинь шутку'].entries()) {
     f.t += 6000;
     assert.ok(await f.ask(message(text, { message_id: i + 1 })));
     assert.equal(JSON.parse(f.calls[i].body.input).question, text.slice(5));
@@ -105,16 +107,16 @@ test('casual calls without commas work, while similar words do not trigger a res
 
 test('only explicit calls, a selected quote or a direct reply to an actual Luna message give context', async () => {
   const f = fixture();
-  const peer = message('Слева ЛИЧНОЕ. Дедлайн вчера. Справа тоже ЛИЧНОЕ.', {
+  const peer = message('Слева ЛИЧНОЕ. Отсечка вчера. Справа тоже ЛИЧНОЕ.', {
     message_id: 44,
     from: { id: 33 },
   });
   const call = message('/luna@TestBot ну как?', {
     reply_to_message: peer,
-    quote: { is_manual: true, text: 'Дедлайн вчера.' },
+    quote: { is_manual: true, text: 'Отсечка вчера.' },
   });
   assert.ok(await f.ask(call));
-  assert.deepEqual(JSON.parse(f.calls[0].body.input), { question: 'ну как?', context: 'Дедлайн вчера.' });
+  assert.deepEqual(JSON.parse(f.calls[0].body.input), { question: 'ну как?', context: 'Отсечка вчера.' });
   assert.doesNotMatch(f.calls[0].params.body, /ЛИЧНОЕ|PRIVATE/);
   const reply = message(f.out[0].text, { message_id: 701, from: me });
   f.t += 6000;
@@ -129,7 +131,7 @@ test('only explicit calls, a selected quote or a direct reply to an actual Luna 
 
 test('a normal group reply sends only the immediate text, and only when called', async () => {
   const f = fixture();
-  const peer = message('На паре открыли график вместо презентации.', {
+  const peer = message('На вечерке опять утащили плиту из стакана.', {
     from: { id: 33, first_name: 'PRIVATE_NAME' },
     message_id: 44,
     reply_to_message: message('PRIVATE_PREVIOUS'),
@@ -217,13 +219,13 @@ test('Luna never executes AI text as commands or retries rejected or unsafe repl
 
 test('one empty command generates three shared charms, taps reveal a result only to the caller', async () => {
   const f = fixture();
-  f.card = { duck: 'Утка дойдёт до второй пары.', candle: 'Свечка на торте.', credit: 'Зачётка найдётся.' };
+  f.card = { duck: 'Утка утащит плиту.', candle: 'Свеча в стакане.', hamster: 'Шерсть отрастёт.' };
   await f.ask(message('/luna@TestBot'));
   const card = f.out[0];
   assert.equal(card.reply_markup.inline_keyboard[0].length, 3);
   assert.equal(f.calls[0].body.text.format.name, 'vt_charms');
   assert.deepEqual(JSON.parse(f.calls[0].body.input), {});
-  assert.doesNotMatch(JSON.stringify(card), /торте|найдётся/);
+  assert.doesNotMatch(JSON.stringify(card), /стакане|отрастёт/);
   const callback = {
     id: 'a',
     from: user,
@@ -231,7 +233,7 @@ test('one empty command generates three shared charms, taps reveal a result only
     data: 'l:1',
   };
   await f.bot.callback(callback);
-  assert.match(f.alerts[0].text, /торте/);
+  assert.match(f.alerts[0].text, /стакане/);
   assert.equal(f.alerts[0].show_alert, true);
   for (const extra of [
     { data: 'l:4' },
@@ -240,7 +242,7 @@ test('one empty command generates three shared charms, taps reveal a result only
     { message: { ...callback.message, chat: { id: 123 } } },
   ]) {
     await f.bot.callback({ ...callback, ...extra });
-    assert.doesNotMatch(f.alerts.at(-1).text, /торте/);
+    assert.doesNotMatch(f.alerts.at(-1).text, /стакане/);
   }
   f.t += 86400000;
   await f.bot.callback(callback);

@@ -155,6 +155,14 @@ export function client(token, transport = send) {
   };
 }
 
+export function pngForm(body, bytes, field = 'photo') {
+  const form = new FormData();
+  for (const [k, v] of Object.entries(body))
+    if (v !== undefined) form.set(k, typeof v === 'string' ? v : JSON.stringify(v));
+  form.set(field, new Blob([bytes], { type: 'image/png' }), 'vt.png');
+  return form;
+}
+
 export function telegram(token, transport = send) {
   if (!/^\d+:[\w-]+$/.test(token)) throw new Error('Invalid bot configuration');
   return async (method, body = {}) => {

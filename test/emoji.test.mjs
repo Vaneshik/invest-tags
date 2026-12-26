@@ -98,7 +98,7 @@ test('rejected game button icons fall back to an edit of the same protected menu
     },
     new Map([
       ['🏆', '42'],
-      ['🎓', '43'],
+      ['🔮', '43'],
     ])
   );
   const message = {

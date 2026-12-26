@@ -6,7 +6,7 @@ export const button = (text, action, icon) => ({
   callback_data: 'g:' + action,
   ...(icon ? { icon } : {}),
 });
-const forecasts = button('Прогнозы', 'card', '🎓');
+const forecasts = button('Прогнозы', 'card', '🔮');
 const investments = button('Портфель', 'money', '💎');
 export const tabs = [[forecasts, investments]];
 const back = [button('← Прогнозы', 'card')];
@@ -147,7 +147,7 @@ export function card(players, id, now) {
   const { p, earned } = profile;
   const { next } = goals(profile);
   const lines = ['Прогнозы · ' + count(earned, badges) + ' ачивок'];
-  const icons = ['🎓'];
+  const icons = ['🔮'];
   lines.push(p?.all.n ? scoreLine(profile) : firstRound);
   if (p?.race?.n) lines.push('Гонки · ' + p.race.hits + '/' + p.race.n);
   if (p?.news?.n) lines.push('Архив квизов · ' + p.news.hits + '/' + p.news.n);
@@ -179,7 +179,7 @@ export function collection(finance = false, players, id, now, earnedFinance) {
   const progress = profile ? goals(profile).progress : {};
   const heading = finance ? 'Ачивки за портфель' : 'Ачивки за прогнозы';
   const lines = [heading + (earned ? ' · ' + count(earned, catalog) : ''), ''];
-  const icons = [finance ? '💎' : '🎓'];
+  const icons = [finance ? '💎' : '🔮'];
   for (const [k, [icon, title, rule]] of Object.entries(catalog)) {
     icons[lines.length] = icon;
     lines.push((earned?.includes(k) ? '✓ ' : '') + title + ' · ' + (progress[k] ?? rule));

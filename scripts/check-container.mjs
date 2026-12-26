@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { vault } from './src/storage/vault.mjs';
 import { web } from './src/web/server.mjs';
+import { meme } from './src/luna/meme.mjs';
 import './src/telegram/app.mjs';
 import './src/telegram/setup.mjs';
 import './src/storage/ops.mjs';
@@ -15,6 +16,9 @@ assert.deepEqual(readdirSync('/app').sort(), ['public', 'src']);
 assert.deepEqual(readdirSync('public').sort(), ['index.html', 'link.js', 'mark.svg', 'theme.css']);
 assert.deepEqual(readdirSync('src/certs'), ['tbank-root.pem']);
 assert.equal(existsSync('src/.env'), false);
+assert.ok(
+  meme({ before: 'hamster', pose: 'shave', setup: 'До торгов', punch: 'После торгов' }).length > 10000
+);
 
 const path = '/data/users.sqlite';
 const db = vault(path, randomBytes(32), '-1');

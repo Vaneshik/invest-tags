@@ -1,4 +1,4 @@
-import { askLuna } from '../luna.mjs';
+import { askLuna } from '../luna/api.mjs';
 
 // Both stages accept public news fields only, never raw feeds or Telegram updates.
 export async function ask(items, key, request, name, instructions, schema, maxTokens, texts) {

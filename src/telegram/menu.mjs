@@ -30,7 +30,7 @@ export async function registerMenu(tg, chatId, withNews = false, withLuna = fals
         { command: 'top', description: '🏆 Топ прогнозов' },
         { command: 'badges', description: 'Ачивки и условия' },
         ...extra,
-        ...(withLuna ? [{ command: 'luna', description: 'Позвать Луну · вопрос или реплай' }] : []),
+        ...(withLuna ? [{ command: 'luna', description: '🌙 Луна · вопрос, мем или гадание' }] : []),
       ],
     });
   for (const menu of menus) await tg('setMyCommands', menu);
@@ -126,6 +126,7 @@ export function help(withLuna, withNews) {
       ...(withLuna
         ? [
             'В группе /luna — гадание. «Луна, …» — вопрос. В ИИ уйдут вопрос и одно сообщение, на которое ты ответил. Выделишь цитату — уйдёт только она.',
+            '«Луна, мем» — картинка по реплаю. /luna режим — когда Луна шутит сама и как поставить паузу.',
           ]
         : []),
       '',

@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { pngForm } from '../transport.mjs';
 import { accountBadges } from '../portfolio/badges.mjs';
 import { prefixLines } from '../telegram/emoji.mjs';
 import { gameLinks } from '../telegram/menu.mjs';
@@ -7,13 +8,7 @@ import { resolveQuestion } from './questions.mjs';
 import * as view from './views.mjs';
 import { chartImage } from './chart.mjs';
 
-function upload(body, bytes) {
-  const form = new FormData();
-  for (const [k, v] of Object.entries(body))
-    if (v !== undefined) form.set(k, typeof v === 'string' ? v : JSON.stringify(v));
-  form.set('chart', new Blob([bytes], { type: 'image/png' }), 'vt.png');
-  return form;
-}
+const upload = (body, bytes) => pngForm(body, bytes, 'chart');
 
 function picture(chart) {
   try {

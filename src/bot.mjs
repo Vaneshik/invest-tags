@@ -81,7 +81,13 @@ async function main() {
     nextMenuAttempt = 0;
     if (process.env.LUNA_CHAT === '1') {
       try {
-        luna = createLunaChat({ tg, me, group: binding.group, key: secret('openai') });
+        luna = createLunaChat({
+          tg,
+          me,
+          group: binding.group,
+          key: secret('openai'),
+          autoDir: process.env.LUNA_ASIDES === '1' ? dir : undefined,
+        });
       } catch {
         console.warn('Луна в чате отключена. Проверьте подключение ключа OpenAI.');
       }
@@ -122,7 +128,7 @@ async function main() {
           setInfoBadges: app.setInfoBadges,
         },
       });
-      console.log('Квизы и зачётка подключены.');
+      console.log('Прогнозы и ачивки подключены.');
     } catch {
       console.warn('Не удалось открыть хранилище квизов.');
     } finally {
@@ -148,9 +154,11 @@ async function main() {
       if (u.message) await ensureMenu(u.message);
       const change = u.chat_member;
       if (app && String(change?.chat.id) === binding.group && left(change.new_chat_member)) {
+        luna?.clear();
         quiz?.forget(change.new_chat_member.user.id);
         await app.leave(change.new_chat_member.user.id);
       }
+      if (String(u.edited_message?.chat.id) === binding.group) luna?.clear();
       if (luna?.handle(u.message)) return;
       if (u.callback_query?.data?.startsWith('l:')) {
         if (luna) await luna.callback(u.callback_query);
@@ -196,7 +204,14 @@ async function main() {
         offset,
         timeout: 25,
         limit: 30,
-        allowed_updates: ['message', 'chat_member', 'callback_query', 'poll', 'poll_answer'],
+        allowed_updates: [
+          'message',
+          'edited_message',
+          'chat_member',
+          'callback_query',
+          'poll',
+          'poll_answer',
+        ],
       });
       lastPoll = Date.now();
     } catch {
@@ -225,6 +240,7 @@ async function main() {
         });
     }
   }
+  luna?.stop();
   await tick;
   await luna?.drain();
   await Promise.allSettled(newsJobs);
