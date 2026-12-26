@@ -102,7 +102,7 @@ test('only the configured group advertises Luna and help discloses what goes to 
     for (const data of [undefined, connected]) {
       const send = fixture(data, enabled);
       const { text } = await send('/help');
-      if (enabled) assert.match(text, /В группе.*\/luna.*Луна,.*ИИ уйдут вопрос и цитата/);
+      if (enabled) assert.match(text, /В группе.*\/luna.*Луна,.*ИИ уйдут вопрос и одно сообщение/);
       else assert.doesNotMatch(text, /\/luna|Луна/);
       assert.ok(!text.includes('/news'));
     }

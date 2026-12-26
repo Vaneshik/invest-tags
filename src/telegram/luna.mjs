@@ -91,27 +91,29 @@ function extract(m, me, ownReply) {
   if (sensitive(question, m.entities)) return { notice: 'Убери личные данные, ссылки и цифры со счёта.' };
   const reply = m.reply_to_message;
   let context;
-  if (ownReply) context = reply.text.slice(2).trim();
-  else if (
-    reply &&
-    !reply.from?.is_bot &&
-    reply.chat?.id === m.chat.id &&
-    !reply.forward_origin &&
-    !reply.via_bot &&
-    !reply.sender_chat &&
-    !reply.has_protected_content &&
-    reply.text
-  ) {
-    if (m.quote?.is_manual && reply.text.includes(m.quote.text)) context = m.quote.text;
-    else if (reply.from?.id === m.from.id) context = reply.text;
-    else return { notice: 'Выдели фрагмент чужого сообщения и позови меня ответом на цитату.' };
-  } else if (reply || m.external_reply) {
-    return { notice: 'Я не читаю пересылки, вложения и отчёты ботов. Спроси отдельным сообщением.' };
-  }
-  if (context) {
-    context = clean(context);
-    if (context.length > 400 || sensitive(context, m.quote?.is_manual ? m.quote.entities : reply.entities))
-      return { notice: 'Выбери короткую цитату без ссылок и личных данных.' };
+  if (reply || m.external_reply || m.quote) {
+    if (
+      m.external_reply ||
+      !reply?.from?.id ||
+      (reply.from.is_bot && !ownReply) ||
+      reply.chat?.id !== m.chat.id ||
+      reply.forward_origin ||
+      reply.via_bot ||
+      reply.sender_chat ||
+      (reply.has_protected_content && !ownReply) ||
+      !reply.text
+    )
+      return { notice: 'Я не читаю пересылки, вложения и отчёты ботов. Спроси отдельным сообщением.' };
+    // Exactly one reply, even if it is itself part of a longer thread.
+    // Never fall back to the full text if the selected excerpt cannot be verified.
+    const excerpt = m.quote?.is_manual ? m.quote : null;
+    if (excerpt && (!excerpt.text || !reply.text.includes(excerpt.text)))
+      return { notice: 'Не вижу эту цитату в сообщении. Выдели её заново.' };
+    context = clean(excerpt ? excerpt.text : ownReply ? reply.text.slice(2) : reply.text);
+    if (!context || context.length > 600)
+      return { notice: 'Выдели фрагмент до 600 знаков и ответь на него.' };
+    if (sensitive(context, (excerpt ?? reply).entities))
+      return { notice: 'Выбери цитату без ссылок и личных данных.' };
   }
   if (command && !question && !context) return { oracle: true, task: reading };
   if (!question && !context) return { task: fortunes[randomInt(fortunes.length)] };
@@ -153,7 +155,7 @@ export function createLunaChat({ tg, group, me, key, request = fetch, now = Date
         choices = oracle.required.map(k => safeLine(result[k], 170));
         if (choices.every(Boolean))
           text =
-            'Выбери талисман. Прогноз откроется у тебя на экране.\n\n«Луна, …» — вопрос к ИИ. Чужой текст — только выделенной цитатой.';
+            'Выбери талисман. Прогноз откроется у тебя на экране.\n\n«Луна, …» — вопрос к ИИ. В реплае я вижу и сообщение, на которое ты отвечаешь.';
       } else text = safeLine(result.answer, 320);
     } catch {
       /* Don't log messages, credentials, API errors or responses. */

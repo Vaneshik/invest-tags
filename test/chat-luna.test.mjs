@@ -127,17 +127,45 @@ test('only explicit calls, a selected quote or a direct reply to an actual Luna 
   assert.deepEqual(JSON.parse(f.calls[2].body.input), {});
 });
 
-test('secrets, links, financial posts and unselected third party messages stay local', async () => {
+test('a normal group reply sends only the immediate text, and only when called', async () => {
+  const f = fixture();
+  const peer = message('На паре открыли график вместо презентации.', {
+    from: { id: 33, first_name: 'PRIVATE_NAME' },
+    message_id: 44,
+    reply_to_message: message('PRIVATE_PREVIOUS'),
+    quote: { text: 'PRIVATE_QUOTE' },
+  });
+  assert.equal(await f.ask(message('и что?', { reply_to_message: peer })), false);
+  assert.equal(f.calls.length, 0);
+  assert.ok(await f.ask(message('Луна, оцени', { reply_to_message: peer })));
+  assert.deepEqual(JSON.parse(f.calls[0].body.input), { question: 'оцени', context: peer.text });
+  assert.doesNotMatch(f.calls[0].params.body, /PRIVATE/);
+  f.t += 6000;
+  assert.ok(await f.ask(message('/luna', { reply_to_message: peer, message_id: 338 })));
+  assert.equal(f.calls[1].body.text.format.name, 'vt_chat');
+  assert.equal(JSON.parse(f.calls[1].body.input).context, peer.text);
+});
+
+test('secrets, links, financial posts and unsafe reply contexts stay local', async () => {
   const f = fixture();
   const other = message('Секрет', { from: { id: 22 } });
   const replies = [
-    other,
+    { ...other, text: 'Доход 3000 ₽' },
+    { ...other, text: 't.aBcDeFgHiJkLmN' },
+    { ...other, text: 'X'.repeat(601) },
+    { ...other, entities: [{ type: 'spoiler' }] },
+    { ...other, chat: { ...chat, id: -42 } },
+    { ...other, from: undefined },
+    { ...other, sender_chat: chat },
+    { ...other, via_bot: me },
     { ...other, from: me, text: '30 дней +5% /info' },
     { ...other, forward_origin: {} },
     { ...other, has_protected_content: true },
   ];
   const samples = [
     ...replies.map(reply_to_message => message('/luna', { reply_to_message })),
+    message('/luna', { reply_to_message: other, external_reply: {} }),
+    message('/luna', { quote: { is_manual: true, text: 'Секрет' } }),
     message('/luna', { reply_to_message: other, quote: { is_manual: true, text: 'Не из сообщения' } }),
     message('/luna sk-proj-000-private'),
     message('Луна, t.aBcDeFgHiJkLmN'),
