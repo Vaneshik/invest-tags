@@ -496,6 +496,32 @@ test('a direct call cancels an in-flight aside and pauses the next conversation'
   assert.equal(f.calls.length, 2);
 });
 
+test('duplicate poses still produce two distinct panels in one request, with the original captions', async t => {
+  const f = fixture(t, { manual: true });
+  for (const [i, style] of poses.entries()) {
+    f.answer = {
+      ...comic,
+      style,
+      before: style,
+      setup: 'Вышла по лучшей цене',
+      punch: 'Для тех, кто остался',
+    };
+    assert.ok(f.say('Луна, мем'));
+    await f.bot.drain();
+    assert.equal(f.calls.length, i + 1);
+    assert.equal(f.out.at(-1).op, 'sendPhoto');
+    const png = Buffer.from(await f.out.at(-1).body.get('photo').arrayBuffer());
+    assert.equal(png.readUInt32BE(16), 1084, style);
+    assert.equal(png.readUInt32BE(20), 1016, style);
+    if (style === 'doubt' || style === 'hamster') {
+      const { setup, punch } = f.answer;
+      const [before, pose] = style === 'doubt' ? ['smug', 'doubt'] : ['hamster', 'shave'];
+      assert.ok(png.equals(meme({ before, pose, setup, punch })));
+    }
+    await f.tick(6100);
+  }
+});
+
 test('manual meme on a reply sends a PNG, its follow-up uses only generated captions', async t => {
   const f = fixture(t, { manual: true });
   f.answer = comic;
