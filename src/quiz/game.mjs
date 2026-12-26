@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { accountBadges } from '../portfolio/badges.mjs';
 import { prefixLines } from '../telegram/emoji.mjs';
+import { gameLinks } from '../telegram/menu.mjs';
 import { recordVote, closePoll, complete, award, shortName } from './score.mjs';
 import { resolveQuestion } from './questions.mjs';
 import * as view from './views.mjs';
@@ -38,6 +39,7 @@ export function game({
   emoji,
   questions,
   finance,
+  comment,
   now = nowMs,
   resolve = resolveQuestion,
 }) {
@@ -46,8 +48,8 @@ export function game({
   const current = () => read().current;
   const previews = new Map();
   const cache = new Map();
-  const url = 'https://t.me/' + me.username + '?start=badges';
-  const privateLink = { text: 'Зачётка', url };
+  const links = gameLinks(me.username);
+  const mine = view.button('Мой счёт', 'mine');
   let creating = false,
     checking = false,
     nextCheck = 0;
@@ -135,25 +137,52 @@ export function game({
   }
   const send = (chat_id, card, extra = {}) => deliver('sendMessage', { chat_id, ...extra }, card);
   const card = id => view.card(read().players, id, now());
-  const board = (period = 'all', page = 0) => {
+  const board = (period = 'all', page = 0, privateView = false) => {
     const top = view.top(read().players, period, now(), page);
-    top.rows[0].push(privateLink);
+    top.rows.push(
+      privateView
+        ? [view.button('Ачивки', 'card'), { text: 'Меню', callback_data: 'home' }]
+        : [mine, links[1]]
+    );
     return top;
   };
+  function roundLink(q) {
+    const target = q ?? read().lastRound;
+    const channel = /^-100([1-9]\d*)$/.exec(group)?.[1];
+    if (!channel || !target?.message) return [];
+    const thread = target.extra?.message_thread_id;
+    const url = 'https://t.me/c/' + channel + '/' + (thread ? thread + '/' : '') + target.message;
+    return [[{ text: q ? 'Открыть опрос' : 'К последнему итогу', url }]];
+  }
+  function privateRound() {
+    const q = current();
+    const rows = roundLink(q);
+    rows.push([view.button('Топ', 'top:all:0'), view.button('Ачивки', 'card')]);
+    return {
+      text: q
+        ? q.question + '\n' + view.active(q, now())
+        : 'Сейчас раунда нет. Начни новый командой /quiz в группе.',
+      icons: ['🔮'],
+      rows,
+    };
+  }
 
-  async function start(m) {
-    if (m.message_id <= read().lastCommand) return;
+  async function start(m, again = false) {
+    if (!again && m.message_id <= read().lastCommand) return;
     const extra = topic(m);
     if (current()) {
       const q = current();
+      if (extra.message_thread_id !== q.extra?.message_thread_id)
+        return send(group, { text: view.active(q, now()), rows: roundLink(q) }, extra);
       return send(group, { text: view.active(q, now()) }, { ...q.extra, ...reply(q.message) });
     }
     if (creating) return;
     creating = true;
     try {
-      edit(s => {
-        s.lastCommand = m.message_id;
-      });
+      if (!again)
+        edit(s => {
+          s.lastCommand = m.message_id;
+        });
       let q;
       try {
         q = await questions(read().recent);
@@ -237,7 +266,7 @@ export function game({
     if (now() >= q.close) nextCheck = 0;
   }
 
-  async function postResult() {
+  async function postResult(liveCard) {
     const pending = read().result;
     if (!pending || now() < pending.after) return;
     // Scoring is durable before delivery. Only retry a known rejection.
@@ -245,7 +274,11 @@ export function game({
       delete s.result;
     });
     try {
-      await send(group, pending.card, pending.extra);
+      const posted = await send(group, liveCard ?? pending.card, pending.extra);
+      if (posted?.message_id && read().lastRound?.pollMessage === pending.extra.reply_parameters?.message_id)
+        edit(s => {
+          s.lastRound.message = posted.message_id;
+        });
     } catch (error) {
       if (error.status === 429 && pending.retries < 3) {
         edit(s => {
@@ -275,7 +308,7 @@ export function game({
         } catch {}
         if (!fact && t >= q.expires) fact = { void: true };
         if (!fact) {
-          nextCheck = t + 180000;
+          nextCheck = Math.min(q.expires, t + (q.kind === 'market' ? 60000 : 180000));
           return;
         }
         edit(s => {
@@ -303,17 +336,28 @@ export function game({
       q = current();
       const verified = complete(q) && !Object.values(q.votes).some(v => v.pending);
       if (!verified && !q.fact.void && t < q.seenAt + 180000) return;
-      edit(s => {
+      const liveCard = edit(s => {
         const stats = verified && !q.fact.void ? award(s.players, q, q.fact.win) : null;
+        const proof = comment && q.kind === 'market' && !q.fact.void ? q.fact.proof : undefined;
+        const actions = [
+          mine,
+          ...(proof ? [view.button('Луна, жги', 'roast:' + q.message)] : []),
+          view.button('Ещё раунд', 'again:' + q.message),
+        ];
+        const finalCard = data => ({ ...view.result(q, q.fact, data), rows: [actions] });
+        s.lastRound = { pollMessage: q.message, extra: q.extra, proof };
+        // A member may hide or erase their game while a rejected post waits
+        // for retry. Keep only the anonymous result on disk.
         s.result = {
-          card: view.result(q, q.fact, stats),
+          card: finalCard(stats && { n: stats.n, hits: stats.hits }),
           extra: { ...q.extra, ...reply(q.message) },
           after: t,
           retries: 0,
         };
         s.current = null;
+        return finalCard(stats);
       });
-      await postResult();
+      await postResult(liveCard);
     } finally {
       checking = false;
     }
@@ -342,41 +386,69 @@ export function game({
   function settings(id) {
     const p = read().players[id];
     const rows = [];
-    if (p)
+    const vote = current()?.votes[id];
+    if (p || (vote && !vote.left && vote.choice !== null))
       rows.push([
-        view.button(p.hidden ? 'Вернуть в топ' : 'Скрыть из топа', p.hidden ? 'show' : 'hide'),
+        ...(p
+          ? [view.button(p.hidden ? 'Вернуть в топ' : 'Скрыть из топа', p.hidden ? 'show' : 'hide')]
+          : []),
         view.button('Удалить игру', 'erase'),
       ]);
     return {
-      text: 'Голоса в Telegram открыты. Игра хранит имя, ID, активный голос, очки, серии, значки и дневной зачёт за 30 дней. После итога бот удаляет подробности голосования. Для прогнозов нужны только публичные данные рынка.\n\nСкрытие действует при следующем выводе топа. Уже отправленные сообщения и голоса в Telegram остаются. Удаление игрового профиля не отключает счета.',
-      rows: [...rows, [view.button('← Зачётка', 'card')]],
+      text: 'Голоса в Telegram открыты. Бот хранит имя, ID, активный голос, очки, серии, ачивки и статистику за 30 дней. После итога подробности голосования удаляются.\n\nСкрытие убирает тебя из будущих топов и поздравлений, а игровые результаты — из /info. Старые сообщения и голоса в Telegram останутся. Удаление игры не отключает счета.',
+      rows: [...rows, [view.button('← Прогнозы', 'card')]],
     };
   }
   async function callback(q) {
     const id = q.from?.id,
       m = q.message;
     const action = q.data.slice(2);
-    const ack = text =>
-      tg('answerCallbackQuery', { callback_query_id: q.id, ...(text ? { text } : {}), cache_time: 0 }).catch(
-        () => {}
-      );
-    if (!id || q.from.is_bot || !m?.message_id || m.from?.id !== me.id) return ack();
-    const groupMessage = String(m.chat.id) === group;
+    const ack = (text, alert = false) =>
+      tg('answerCallbackQuery', {
+        callback_query_id: q.id,
+        ...(text ? { text } : {}),
+        ...(alert ? { show_alert: true } : {}),
+        cache_time: 0,
+      }).catch(() => {});
+    if (!id || q.from.is_bot || !m?.message_id || m.from?.id !== me.id || m.forward_origin) return ack();
+    const groupMessage = String(m.chat.id) === group && ['group', 'supergroup'].includes(m.chat.type);
     const privateMessage = m.chat.type === 'private' && m.chat.id === id;
     const top = action.match(/^top:(all|month|race|news):(\d{1,5})$/);
-    if (!(top ? groupMessage : privateMessage)) return ack();
+    const next = action.match(/^(again|roast):(\d+)$/);
+    if (next || action === 'mine') {
+      if (!groupMessage || !(await allowed(id))) return ack();
+      if (action === 'mine') return ack(view.myScore(read().players, id, now()), true);
+      const last = read().lastRound;
+      if (last?.pollMessage !== Number(next[2]) || last.message !== m.message_id)
+        return ack('Это старый раунд. Открой /quiz.');
+      if (next[1] === 'roast') {
+        if (!comment || !last.proof) return ack('Луна уже ответила или сейчас недоступна.');
+        if (!comment(m, id, last.proof)) return ack('Луна занята. Попробуй через минуту.');
+        edit(s => {
+          delete s.lastRound.proof;
+        });
+        return ack('Зовём Луну…');
+      }
+      if (current() || creating) return ack('Раунд уже открыт · /quiz');
+      await ack('Собираю свечи…');
+      if (!current() && !creating && read().lastRound?.message === m.message_id) return start(m, true);
+      return;
+    }
+    if (!privateMessage && !(groupMessage && top)) return ack();
     await ack();
     if (!(await allowed(id))) return;
     const replace = data =>
       deliver('editMessageText', { chat_id: m.chat.id, message_id: m.message_id }, data).catch(e => {
         if (e.status !== 400) throw e;
       });
-    if (top) return replace(board(top[1], Number(top[2])));
+    if (top) return replace(board(top[1], Number(top[2]), privateMessage));
     const pending = previews.get(id);
     previews.delete(id);
     if (action === 'card') return replace(card(id));
     if (action === 'rules') return replace(view.rules);
-    if (action === 'all' || action === 'conditions') return replace(view.collection(action === 'conditions'));
+    if (action === 'all') return replace(view.collection(false, read().players, id, now()));
+    if (action === 'conditions')
+      return replace(view.collection(true, null, id, now(), (await money(id))?.earned));
     if (action === 'settings') return replace(settings(id));
     if (action === 'hide' || action === 'show') {
       edit(s => {
@@ -486,7 +558,7 @@ export function game({
     const match = m.text?.trim().match(/^\/(quiz|top|badges|start)(?:@(\w+))?(?:\s+([\s\S]+))?$/i);
     if (!match) return false;
     const cmd = match[1].toLowerCase();
-    if (cmd === 'start' && match[3] !== 'badges') return false;
+    if (cmd === 'start' && !['badges', 'top'].includes(match[3])) return false;
     if (
       !m.from?.id ||
       m.from.is_bot ||
@@ -500,12 +572,12 @@ export function game({
     if (String(m.chat.id) === group && ['group', 'supergroup'].includes(m.chat.type)) {
       if (cmd === 'quiz') await start(m);
       else if (cmd === 'top') await send(group, board(), topic(m));
-      else await send(group, { text: 'Ачивки в личке', rows: [[privateLink]] }, topic(m));
+      else if (cmd === 'badges') await send(group, { ...view.collection(false), rows: [links] }, topic(m));
     } else if (privateUser(m)) {
       const id = m.from.id;
       if (!(await allowed(id))) await send(id, { text: 'Игра доступна участникам подключённой группы.' });
-      else if (cmd === 'quiz' || cmd === 'top')
-        await send(id, { text: 'Отправь /' + cmd + ' в группе. Твоя зачётка — /badges.' });
+      else if (cmd === 'top' || match[3] === 'top') await send(id, board('all', 0, true));
+      else if (cmd === 'quiz') await send(id, privateRound());
       else await send(id, card(id));
     }
     return true;

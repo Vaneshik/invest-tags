@@ -11,7 +11,19 @@ import {
   payoutReport,
   afterRemoval,
 } from '../portfolio/connections.mjs';
-import { home, guides, guide, button, homeRow, reports, back } from './menu.mjs';
+import {
+  home,
+  help,
+  guides,
+  guide,
+  button,
+  homeRow,
+  reports,
+  back,
+  gameRow,
+  gameLinks,
+  connectButton,
+} from './menu.mjs';
 import { newRef } from '../storage/vault.mjs';
 import { miniButtons } from '../web/mini.mjs';
 import { shortName } from '../quiz/score.mjs';
@@ -79,6 +91,7 @@ export function createApp({
   username,
   news,
   emoji,
+  withLuna = false,
   gameProfile = () => [],
 }) {
   const send = messenger(tg, emoji);
@@ -381,10 +394,13 @@ export function createApp({
   }
 
   async function navigate(id, command, messageId) {
-    const data = db.get(id);
+    if (command === 'luna' && withLuna)
+      return tell(id, 'Луна отвечает в группе. Напиши «Луна, дай прогноз на дедлайн» или /luna.', back);
+    if (command === 'help') return display(id, help(withLuna, !!news), messageId);
     if (Object.hasOwn(guides, command)) return display(id, guides[command], messageId);
     if (command === 'connect' || command === 'add') return issue(id);
     if (command === 'tokens') return menu(id);
+    const data = db.get(id);
     if (command === 'disconnect') {
       if (!data || data.removing) {
         links.revoke(id);
@@ -487,15 +503,14 @@ export function createApp({
       const visibility = data.infoBadges?.enabled === true ? 'включены' : 'скрыты';
       lines.push([null, 'Финансовые ачивки в группе · ' + visibility]);
     }
-    const row = [button('Зачётка', 'g:card')];
-    if (data) row.push(button('Видимость ачивок', 'g:money'));
+    const portfolio = data ? button('Портфель', 'g:money') : connectButton;
     return send(
       {
         chat_id: id,
         text: lines.map(([, line]) => line).join('\n'),
         protect_content: true,
         link_preview_options: { is_disabled: true },
-        reply_markup: { inline_keyboard: [row] },
+        reply_markup: { inline_keyboard: miniButtons(origin, [gameRow, [portfolio, ...homeRow]]) },
       },
       { icons: lines.map(([icon]) => icon) }
     );
@@ -533,6 +548,7 @@ export function createApp({
           chat_id: chatId,
           text,
           protect_content: true,
+          ...(info && username ? { reply_markup: { inline_keyboard: [gameLinks(username)] } } : {}),
           reply_parameters: { message_id: msg.message_id },
           ...(msg.is_topic_message ? { message_thread_id: msg.message_thread_id } : {}),
         },

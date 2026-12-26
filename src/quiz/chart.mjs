@@ -38,7 +38,16 @@ const glyphs = {
   X: '11110a040a1111',
   Y: '11110a04040404',
   Z: '1f01020408101f',
-  '?': '0e110102040004',
+  И: '11111315191111',
+  С: '0f10101010100f',
+  Т: '1f040404040404',
+  О: '0e11111111110e',
+  Р: '1e11111e101010',
+  Я: '0f11110f050911',
+  Г: '1f101010101010',
+  М: '111b1515111111',
+  Н: '1111111f111111',
+  К: '11121418141211',
   '%': '19190204081313',
   '+': '0004041f040400',
   '-': '0000001f000000',
@@ -69,12 +78,22 @@ function png(rgb) {
   ]);
 }
 const stamp = t => new Date(t + 10800000).toISOString().slice(11, 16);
-const signed = v => (v > 0 ? '+' : '') + v.toFixed(2) + '%';
+const signed = (v, precision = 2) => {
+  const places = v && Math.abs(v) < 0.005 ? 3 : precision;
+  const n = Number(v.toFixed(places));
+  return (n > 0 ? '+' : '') + n.toFixed(places) + '%';
+};
 const white = 0xe9f3ff,
   muted = 0x9caec6,
   pink = 0xff4076,
   mint = 0x50edb0,
   yellow = 0xffdc68;
+const left = 32,
+  right = 774,
+  top = 128,
+  bottom = 516;
+const bg = 0x0d1520,
+  grid = 0x243447;
 
 // Small, hand-pixelled version of the duck in public/mark.svg.
 const duck = [
@@ -92,51 +111,47 @@ const duck = [
   '    ddddddddd    ',
 ];
 
-function drawCandles({ rect, text }, { ticker, price, bars, currency }, { start, end, limit, hit }) {
-  const left = 32,
-    right = 806,
-    top = 108,
-    bottom = 414;
-  const pitch = (right - left) / bars.length;
-  const body = Math.min(28, 2 * Math.round(pitch * 0.32));
-  const x = i => Math.round(left + pitch * (i + 0.5));
-  const traded = bars.filter(Boolean);
-  const volume = Math.max(...traded.map(b => b.volume));
-  const last = bars.at(-1).close;
-  const rising = last >= 0;
-  const accent = rising ? mint : pink;
-  const lo = Math.min(-limit, ...traded.map(b => b.low));
-  const hi = Math.max(limit, ...traded.map(b => b.high));
-  const step = Math.max(0.01, Math.ceil(((hi - lo) * 100) / 4) / 100);
-  const min = lo === hi ? -step : Math.floor(lo / step) * step;
-  const max = lo === hi ? step : Math.ceil(hi / step) * step;
-  const y = v => Math.round(bottom - ((v - min) / (max - min)) * (bottom - top));
-  const bg = 0x0d1520;
-  const grid = 0x202e3d;
-  text(left, 28, ticker, 5, white);
+function headline({ rect, text }, { ticker, price, currency }) {
+  text(left, 26, ticker, 6, white);
   const value = price.toLocaleString('en-US', {
     useGrouping: false,
     minimumFractionDigits: 2,
     maximumFractionDigits: 8,
   });
-  const priceX = left + 30 * ticker.length + 40;
-  text(priceX, 28, value, 5, white);
-  text(priceX + 30 * value.length + 12, 35, currency, 3, muted);
-  rect(790, 20, 82, 50, grid);
-  text(809, 31, 'M1', 4, white);
+  const priceX = left + 36 * ticker.length + 28;
+  const size = Math.min(5, Math.floor((740 - priceX - 24 * (currency?.length ?? 0)) / (6 * value.length)));
+  text(priceX, 47 - Math.floor(3.5 * size), value, size, white);
+  if (currency) text(priceX + 6 * size * value.length + 16, 33, currency, 4, muted);
+  rect(774, 20, 98, 54, grid);
+  text(796, 30, 'M1', 5, white);
   const palette = { r: 0xfa1649, d: 0xc90a38, h: 0xff6977, k: 0x030711, w: white, y: yellow, o: 0xf5891e };
   duck.forEach((row, i) =>
     [...row].forEach((key, j) => {
       if (key !== ' ') rect(900 + j * 4, 20 + i * 4, 4, 4, palette[key]);
     })
   );
-  rect(left, 86, 936, 2, grid);
-  for (let i = 0; i <= 4; i++) rect(Math.round(left + ((right - left) * i) / 4), top, 2, 376, grid);
+}
+
+function axes({ rect, text }, values, limit, last, floor) {
+  const lo = Math.min(-limit, ...values);
+  const hi = Math.max(limit, ...values);
+  const places = hi === lo || hi - lo >= 0.03 ? 2 : 3;
+  const unit = 10 ** places;
+  const step = Math.max(1, Math.ceil(((hi - lo) * unit) / 4)) / unit;
+  const min = lo === hi ? -step : Math.floor(lo / step) * step;
+  const max = lo === hi ? step : Math.ceil(hi / step) * step;
+  const y = v => Math.round(bottom - ((v - min) / (max - min)) * (bottom - top));
+  const label = (value, color) => {
+    const word = signed(value, places);
+    const size = word.length > 7 ? 3 : 4;
+    text(886 - 3 * size * word.length, y(value) - Math.floor(3.5 * size), word, size, color);
+  };
+  for (let i = 0; i <= 5; i++) rect(Math.round(left + ((right - left) * i) / 5), top, 2, floor - top, grid);
   for (let i = 0; i <= Math.round((max - min) / step); i++) {
-    const level = Math.round((min + i * step) * 100) / 100;
+    const level = Math.round((min + i * step) * unit) / unit;
     const row = y(level);
     rect(left, row, right - left, 2, level === 0 ? 0x52667c : grid);
-    if (Math.abs(row - y(last)) > 39) text(834, row - 10, signed(level), 3, muted);
+    if (last == null || Math.abs(row - y(last)) > 48) label(level, muted);
   }
   function dotted(level, color) {
     for (let i = left; i < right; i += 16) rect(i, y(level) - 1, 9, 3, color);
@@ -145,10 +160,19 @@ function drawCandles({ rect, text }, { ticker, price, bars, currency }, { start,
     dotted(limit, 0x33a889);
     dotted(-limit, 0xd64667);
   }
-  if (!limit) dotted(last, rising ? 0x326c62 : 0x80364e);
-  rect(820, y(last) - 21, 156, 43, accent);
-  const label = signed(last);
-  text(898 - 9 * label.length, y(last) - 10, label, 3, bg);
+  if (last != null) {
+    if (!limit) dotted(last, last >= 0 ? 0x326c62 : 0x80364e);
+    rect(792, y(last) - 26, 188, 52, last >= 0 ? mint : pink);
+    label(last, bg);
+  }
+  return y;
+}
+
+function drawCandles({ rect }, bars, y, hit, floor) {
+  const pitch = (right - left) / bars.length;
+  const body = Math.min(34, 2 * Math.round(pitch * 0.35));
+  const x = i => Math.round(left + pitch * (i + 0.5));
+  const volume = Math.max(...bars.filter(Boolean).map(b => b.volume));
   for (const [i, bar] of bars.entries()) {
     if (!bar) continue;
     const { open, close, low, high } = bar;
@@ -159,8 +183,8 @@ function drawCandles({ rect, text }, { ticker, price, bars, currency }, { start,
       y2 = y(Math.min(open, close));
     rect(center - 2, y(high), 4, Math.max(1, y(low) - y(high) + 1), light);
     rect(center - body / 2, y1 - (y2 - y1 < 3 ? 1 : 0), body, Math.max(4, y2 - y1), light);
-    const h = Math.max(2, Math.round((54 * bar.volume) / volume));
-    rect(center - body / 2, 484 - h, body, h, dark);
+    const h = Math.max(2, Math.round((64 * bar.volume) / volume));
+    rect(center - body / 2, floor - h, body, h, dark);
   }
   if (hit && bars[hit - 1]) {
     const cx = x(hit - 1),
@@ -168,18 +192,15 @@ function drawCandles({ rect, text }, { ticker, price, bars, currency }, { start,
     rect(cx - 11, cy - 11, 22, 22, yellow);
     rect(cx - 6, cy - 6, 12, 12, bg);
   }
-  rect(left, 484, right - left, 2, grid);
-  const mid = Math.floor(bars.length / 2);
-  text(left, 506, stamp(start), 3, muted);
-  text(Math.round(left + mid * pitch) - 44, 506, stamp(start + mid * 60000), 3, muted);
-  text(right - 88, 506, stamp(end), 3, white);
-  text(864, 506, 'MSK', 3, muted);
+  rect(left, floor, right - left, 2, grid);
 }
 
 // Older saved rounds and multi-asset races contain only minute closes.
-export function chartImage({ lines, start, end, result, limit, hit }) {
-  const candles = lines.length === 1 && lines[0].bars?.length;
-  const height = candles ? 556 : 462;
+export function chartImage({ lines, start, end, result, limit = 0, hit }) {
+  const single = lines.length === 1;
+  const candles = single && lines[0].bars?.length;
+  const floor = candles ? 606 : bottom;
+  const height = floor + 96;
   const rgb = Buffer.alloc(height * stride);
   function rect(x, y, w, h, color) {
     for (let i = Math.max(0, y); i < Math.min(height, y + h); i++)
@@ -201,42 +222,35 @@ export function chartImage({ lines, start, end, result, limit, hit }) {
   function segment(x, y, a, b, color) {
     const n = Math.max(1, Math.abs(x - a), Math.abs(y - b));
     for (let i = 0; i <= n; i++)
-      rect(Math.round(x + ((a - x) * i) / n) - 2, Math.round(y + ((b - y) * i) / n) - 2, 5, 5, color);
+      rect(Math.round(x + ((a - x) * i) / n) - 3, Math.round(y + ((b - y) * i) / n) - 3, 7, 7, color);
   }
-  rect(0, 0, width, height, 0x0d1520);
+  const ctx = { rect, text };
+  rect(0, 0, width, height, bg);
+  rect(left, 90, 936, 2, grid);
+  const span = Math.round((end - start) / 60000);
+  const period = (result ? 'ИТОГ ' : 'ИСТОРИЯ ') + span + ' МИН';
+  text(left, floor + 40, stamp(start) + '-' + stamp(end) + ' МСК', 4, white);
+  text(width - left - 24 * period.length, floor + 40, period, 4, result ? yellow : muted);
+  if (single) headline(ctx, lines[0]);
+  const values = candles
+    ? lines[0].bars.filter(Boolean).flatMap(b => [b.low, b.high])
+    : lines.flatMap(l => l.points.filter(Number.isFinite));
+  const y = axes(ctx, values, limit, single ? lines[0].points.at(-1) : null, floor);
   if (candles) {
-    drawCandles({ rect, text }, lines[0], { start, end, limit, hit });
+    drawCandles(ctx, lines[0].bars, y, hit, floor);
     return png(rgb);
   }
-  const max = Math.max(limit || 0, 0.01, ...lines.flatMap(l => l.points.map(v => Math.abs(v))));
-  const scale = Math.ceil(max * 110) / 100;
-  const right = result ? 826 : 724;
-  const x = (i, n) => Math.round(32 + ((right - 32) * i) / (n - 1));
-  const y = v => Math.round(236 - (144 * v) / scale);
-  for (let i = 0; i <= 8; i++) rect(x(i, 9), 91, 2, 290, 0x213143);
-  for (const fraction of [1, 0.5, 0, -0.5, -1]) {
-    const level = y(scale * fraction);
-    rect(32, level, 798, 2, fraction ? 0x213143 : 0x536581);
-    if (Number.isInteger(fraction)) text(848, level - 10, signed(scale * fraction), 3, muted);
-  }
-  if (!result) {
-    rect(right + 2, 91, 104, 290, 0x192338);
-    text(right + 29, 202, '?', 10, yellow);
-  }
-  if (limit)
-    for (const sign of [-1, 1])
-      for (let i = 32; i < right; i += 14) rect(i, y(limit * sign), 8, 2, sign > 0 ? mint : pink);
-  for (const [k, { ticker, points, price }] of lines.entries()) {
-    const last = points.at(-1),
-      single = lines.length === 1;
+  const x = (i, n) => Math.round(left + ((right - left) * i) / (n - 1));
+  for (const [k, { ticker, points }] of lines.entries()) {
+    const last = points.at(-1);
     const color = single ? (last >= 0 ? mint : pink) : [mint, yellow, 0xb097ff][k];
-    const left = 32 + k * 323;
-    rect(left, 29, 9, 30, color);
-    text(left + 22, 30, ticker, 4, white);
-    text(left + (single ? 395 : 160), 32, signed(last), single ? 4 : 3, color);
-    if (single) {
-      text(190, 32, String(price), 3, muted);
-      text(735, 32, result ? 'VT FINISH' : 'VT GAMBLE', 4, yellow);
+    if (!single) {
+      const startX = left + k * 320;
+      rect(startX, 28, 9, 36, color);
+      text(startX + 22, 28, ticker, 5, white);
+      const value = signed(last);
+      const size = value.length > 6 ? 3 : 4;
+      text(startX + 300 - 6 * size * value.length, 46 - Math.floor(3.5 * size), value, size, color);
     }
     for (let i = 1; i < points.length; i++) {
       if (points[i] === null || points[i - 1] === null) continue;
@@ -248,8 +262,5 @@ export function chartImage({ lines, start, end, result, limit, hit }) {
       rect(x(hit, points.length) - 4, y(points[hit]) - 4, 9, 9, 0x0d1520);
     }
   }
-  text(32, 410, stamp(start), 3, muted);
-  text(right - 86, 410, stamp(end), 3, white);
-  text(850, 410, 'MSK', 3, muted);
   return png(rgb);
 }

@@ -5,6 +5,7 @@ import { needsUpdate } from './portfolio/returns.mjs';
 import { createNews } from './news/digest.mjs';
 import { createApp, left } from './telegram/app.mjs';
 import { registerMenu, privateCommandMenu } from './telegram/menu.mjs';
+import { createLunaChat } from './telegram/luna.mjs';
 import { loadEmoji } from './telegram/emoji.mjs';
 import { game } from './quiz/game.mjs';
 import { gameStore } from './quiz/store.mjs';
@@ -70,6 +71,7 @@ async function main() {
   const news = process.env.NEWS_FILE ? createNews({ file: process.env.NEWS_FILE, dir }) : undefined;
   let app,
     quiz,
+    luna,
     tick,
     job,
     offset = 0,
@@ -77,6 +79,13 @@ async function main() {
   let nextMenuAttempt = 0;
   function activate() {
     nextMenuAttempt = 0;
+    if (process.env.LUNA_CHAT === '1') {
+      try {
+        luna = createLunaChat({ tg, me, group: binding.group, key: secret('openai') });
+      } catch {
+        console.warn('Луна в чате отключена. Проверьте подключение ключа OpenAI.');
+      }
+    }
     const key = readKey(secret('key'));
     try {
       db = vault(DATA_FILE, key, binding.group);
@@ -90,6 +99,7 @@ async function main() {
       chatId: binding.group,
       username: me.username,
       gameProfile: id => quiz?.publicProfile(id) ?? [],
+      withLuna: !!luna,
       tg,
       news,
       emoji,
@@ -105,6 +115,7 @@ async function main() {
         tg,
         emoji,
         questions: questions(),
+        comment: luna?.comment,
         finance: {
           accountAwards: app.accountAwards,
           awardCurrent: app.awardCurrent,
@@ -140,10 +151,20 @@ async function main() {
         quiz?.forget(change.new_chat_member.user.id);
         await app.leave(change.new_chat_member.user.id);
       }
+      if (luna?.handle(u.message)) return;
+      if (u.callback_query?.data?.startsWith('l:')) {
+        if (luna) await luna.callback(u.callback_query);
+        else
+          await tg('answerCallbackQuery', {
+            callback_query_id: u.callback_query.id,
+            text: 'Луна отключена.',
+          });
+        return;
+      }
       if (quiz && (await quiz.handle(u))) return;
       if (
         u.callback_query?.data?.startsWith('g:') ||
-        /^\/(?:quiz|top|badges|start badges)(?:@|\s|$)/i.test(u.message?.text ?? '')
+        /^\/(?:quiz|top|badges|start (?:badges|top))(?:@|\s|$)/i.test(u.message?.text ?? '')
       )
         return;
       if (u.callback_query && app) await app.callback(u.callback_query);
@@ -162,7 +183,7 @@ async function main() {
   while (!stopping.signal.aborted) {
     if (Date.now() >= nextMenuAttempt) {
       try {
-        await registerMenu(tg, binding.group, !!news);
+        await registerMenu(tg, binding.group, !!news, !!luna);
         nextMenuAttempt = Infinity;
       } catch {
         console.warn('Меню команд временно недоступно. Повтор через 5 минут.');
@@ -205,6 +226,7 @@ async function main() {
     }
   }
   await tick;
+  await luna?.drain();
   await Promise.allSettled(newsJobs);
   await job;
   if (server.listening) await new Promise(resolve => server.close(resolve));

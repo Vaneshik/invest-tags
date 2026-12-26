@@ -4,15 +4,15 @@ export const shortName = user =>
     .trim()
     .slice(0, 30) || 'Игрок';
 export const badges = {
-  first: ['🦆', 'Допуск к лабе', 'Первый верный прогноз'],
-  streak: ['🎓', 'Автомат', 'Три попадания подряд'],
-  solo: ['💻', 'На моей машине работает', 'Единственный верный прогноз из пяти и более'],
-  back: ['🔥', 'Камбэк', 'Попадание после двух промахов'],
-  oracle: ['🔮', 'Оракул', 'Два верных решения по ставке'],
-  rare: ['🖤', 'Чёрный лебедь', 'Вариант угадали не больше 20% из десяти и более игроков'],
-  race: ['🏁', 'Форсаж на Кронве', 'Три победы в биржевых гонках'],
-  master: ['🏆', 'Защита диплома', '25 попаданий в прогнозах'],
-  leader: ['👑', 'Батя потока', 'Первое место за всё время после пяти прогнозов'],
+  first: ['🦆', 'Допуск к лабе', 'первый верный прогноз'],
+  streak: ['🎓', 'Автомат', '3 попадания подряд'],
+  solo: ['💻', 'На моей машине работает', 'единственное попадание при 3+ игроках'],
+  back: ['🔥', 'Камбэк', 'попадание после двух промахов подряд'],
+  oracle: ['🔮', 'Оракул', '2 верных прогноза по ставке ЦБ'],
+  rare: ['🖤', 'Чёрный лебедь', 'угадали не больше 20% из 10+ игроков'],
+  race: ['🏁', 'Форсаж на Кронве', '3 победы в гонках'],
+  master: ['🏆', 'Защита диплома', '25 попаданий'],
+  leader: ['👑', 'Батя потока', '№1 в общем топе при 5+ прогнозах'],
 };
 const day = t => Math.floor((t + 10800000) / 86400000);
 const empty = () => ({ n: 0, hits: 0, points: 0 });
@@ -45,14 +45,9 @@ export function standings(players, period, now) {
       }
     if (value.n) list.push({ id, name: p.name, ...value });
   }
-  const eligible = row => period === 'news' || period === 'race' || row.n >= 5;
-  list.sort(
-    (a, b) =>
-      Number(eligible(b)) - Number(eligible(a)) || b.points - a.points || a.name.localeCompare(b.name, 'ru')
-  );
+  list.sort((a, b) => b.points - a.points || a.name.localeCompare(b.name, 'ru'));
   for (const [i, row] of list.entries()) {
-    if (!eligible(row)) row.rank = null;
-    else row.rank = list[i - 1]?.points === row.points ? list[i - 1].rank : i + 1;
+    row.rank = list[i - 1]?.points === row.points ? list[i - 1].rank : i + 1;
   }
   return list;
 }
@@ -139,13 +134,14 @@ export function award(players, q, win) {
     earn('first');
     if (p.run <= -2) earn('back');
     p.run = Math.max(0, p.run) + 1;
-    if (!p.hidden && q.kind === 'market') winners.push({ name: p.name, run: p.run });
+    if (!p.hidden) winners.push({ name: p.name, run: p.run });
     if (p.run >= 3) earn('streak');
     if (q.kind === 'rate' && ++p.rates >= 2) earn('oracle');
     if (n >= 10 && hits * 5 <= n) earn('rare');
-    if (n >= 5 && hits === 1) earn('solo');
+    if (n >= 3 && hits === 1) earn('solo');
     if (p.all.hits >= 25) earn('master');
   }
-  const highlight = highlights.find(h => h.k === 'solo') ?? highlights.find(h => h.k !== 'first');
+  const highlight =
+    highlights.find(h => h.k === 'solo') ?? highlights.find(h => h.k !== 'first') ?? highlights[0];
   return { hits, n, highlight, winners: winners.sort((a, b) => b.run - a.run).slice(0, 5) };
 }

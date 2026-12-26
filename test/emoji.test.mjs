@@ -76,6 +76,57 @@ test('percentage icons use UTF-16 offsets and leave unavailable periods alone', 
   assert.equal(missing.entities[0].offset, 2);
 });
 
+test('a partial emoji pack never turns an inline edit into a new message', async () => {
+  const calls = [];
+  const send = messenger((method, body) => calls.push({ method, body }), icons);
+  const message = {
+    chat_id: 8,
+    message_id: 31,
+    text: 'Топ прогнозов',
+    reply_markup: { inline_keyboard: [[{ text: 'Топ', callback_data: 'g:top:all:0' }]] },
+  };
+  await send(message, { icons: ['🏆'] });
+  assert.deepEqual(calls, [{ method: 'editMessageText', body: message }]);
+});
+
+test('rejected game button icons fall back to an edit of the same protected menu', async () => {
+  const calls = [];
+  const send = messenger(
+    (method, body) => {
+      calls.push({ method, body });
+      if (calls.length === 1) throw { status: 400 };
+    },
+    new Map([
+      ['🏆', '42'],
+      ['🎓', '43'],
+    ])
+  );
+  const message = {
+    chat_id: 8,
+    message_id: 31,
+    text: 'VT GAMBLING',
+    reply_markup: {
+      inline_keyboard: [
+        [
+          { text: 'Топ', callback_data: 'g:top:all:0' },
+          { text: 'Ачивки', callback_data: 'g:card' },
+        ],
+      ],
+    },
+  };
+  await send(message);
+  assert.deepEqual(
+    calls.map(x => x.method),
+    ['editMessageText', 'editMessageText']
+  );
+  assert.deepEqual(
+    calls[0].body.reply_markup.inline_keyboard[0].map(x => x.icon_custom_emoji_id),
+    ['42', '43']
+  );
+  assert.deepEqual(calls[1].body, message);
+  assert.ok(message.reply_markup.inline_keyboard[0].every(b => !b.icon_custom_emoji_id));
+});
+
 test('a rejected emoji falls back once, retaining private controls, without mutating the original', async () => {
   const payload = {
     text: 'Выплаты',

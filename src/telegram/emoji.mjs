@@ -8,6 +8,8 @@ const buttons = new Map([
   ['help', '❓'],
   ['guide', '📕'],
   ['g:card', '🎓'],
+  ['g:top:all:0', '🏆'],
+  ['g:money', '💎'],
 ]);
 
 export async function loadEmoji(tg, name) {
@@ -77,7 +79,7 @@ export function messenger(tg, pack) {
     if (
       issue ? !body.text.includes('<tg-emoji ') : !body.entities && body.reply_markup === payload.reply_markup
     )
-      return tg('sendMessage', body);
+      return tg(method, body);
     try {
       return await tg(method, body);
     } catch (error) {

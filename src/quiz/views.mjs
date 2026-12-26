@@ -6,8 +6,10 @@ export const button = (text, action, icon) => ({
   callback_data: 'g:' + action,
   ...(icon ? { icon } : {}),
 });
-export const tabs = [[button('Прогнозы', 'card', '🎓'), button('Мои счета', 'money', '💎')]];
-const back = [button('← Зачётка', 'card')];
+const forecasts = button('Прогнозы', 'card', '🎓');
+const investments = button('Портфель', 'money', '💎');
+export const tabs = [[forecasts, investments]];
+const back = [button('← Прогнозы', 'card')];
 const clock = new Intl.DateTimeFormat('ru-RU', {
   timeZone: 'Europe/Moscow',
   day: 'numeric',
@@ -18,29 +20,30 @@ const clock = new Intl.DateTimeFormat('ru-RU', {
 const time = t => clock.format(t) + ' МСК';
 const signed = n => (n > 0 ? '+' + n : String(n));
 const labels = { all: 'За всё время', month: '30 дней', race: 'Гонки' };
+const crown = (rank, n) => rank === 1 && n >= 5;
+const count = (earned, catalog) => earned.length + '/' + Object.keys(catalog).length;
+const firstRound = 'Первый прогноз — /quiz в группе. Место появится после итога.';
 
 export function top(players, period, now, page = 0) {
   const list = standings(players, period, now);
   const pages = Math.max(1, Math.ceil(list.length / 10));
-  page = Math.min(page, pages - 1);
+  page = Math.max(0, Math.min(page, pages - 1));
   const news = period === 'news';
   const lines = [
     news
       ? 'Архив квизов'
       : period === 'race'
-        ? 'Гонки · за всё время'
-        : 'Прогнозы · ' + labels[period].toLowerCase(),
-    '',
+        ? 'Топ гонок · за всё время'
+        : 'Топ прогнозов · ' + labels[period].toLowerCase(),
   ];
   const icons = ['🏆'];
+  if (list.length) lines.push(news ? 'Игрок · попадания' : 'Игрок · очки · попадания', '');
   for (const row of list.slice(page * 10, page * 10 + 10)) {
-    const pos = row.rank === null ? '·' : row.rank + '.';
-    const value = news ? row.hits + ' из ' + row.n : signed(row.points) + ' · ' + row.hits + ' из ' + row.n;
-    if (row.rank === 1) icons[lines.length] = '👑';
-    lines.push(pos + ' ' + row.name + '   ' + value);
+    if (period === 'all' && crown(row.rank, row.n)) icons[lines.length] = '👑';
+    const points = news ? '' : signed(row.points) + ' · ';
+    lines.push(row.rank + '. ' + row.name + ' · ' + points + row.hits + '/' + row.n);
   }
-  if (!list.length) lines.push('Пока пусто · /quiz');
-  else if (list.some(row => row.rank === null)) lines.push('', 'Место после 5 прогнозов.');
+  if (!list.length) lines.push('', period === 'race' ? 'Пока нет завершённых гонок.' : firstRound);
   const rows = [
     Object.entries(labels)
       .filter(([k]) => k !== period)
@@ -56,10 +59,60 @@ export function top(players, period, now, page = 0) {
 
 function achievements(players, id, now) {
   const p = players[id];
-  const earned = [...(p?.badges ?? [])];
+  // The retired news badge and the current crown aren't permanent forecast awards.
+  const earned = Object.keys(badges).filter(k => k !== 'leader' && p?.badges?.includes(k));
   const rank = standings(players, 'all', now).find(r => r.id === String(id))?.rank;
-  if (rank === 1) earned.push('leader');
-  return { rank, earned };
+  if (crown(rank, p?.all.n)) earned.push('leader');
+  return { p, rank, earned };
+}
+
+function goals({ p, rank, earned }) {
+  const targets = {
+    streak: [Math.max(0, p?.run ?? 0), 3, 'попаданий подряд'],
+    race: [p?.race?.hits ?? 0, 3, 'побед в гонках'],
+    oracle: [p?.rates ?? 0, 2, 'верных прогнозов по ставке ЦБ'],
+    master: [p?.all.hits ?? 0, 25, 'попаданий'],
+  };
+  if (rank === 1 && p.all.n < 5) targets.leader = [p.all.n, 5, 'прогнозов · удержи №1'];
+  const progress = {};
+  let closest,
+    remaining = Infinity;
+  for (const [k, [done, required, label]] of Object.entries(targets)) {
+    if (earned.includes(k)) continue;
+    progress[k] = done + '/' + required + ' ' + label;
+    // A streak can start in any round. Don't suggest a rate decision or
+    // race that the player hasn't tried yet over the next regular forecast.
+    if ((done || k === 'streak') && required - done < remaining) {
+      closest = k;
+      remaining = required - done;
+    }
+  }
+  if (!earned.includes('first')) closest = 'first';
+  if (p?.run <= -2 && !earned.includes('back')) {
+    closest = 'back';
+    progress.back = 'два промаха подряд, теперь нужно попасть';
+  }
+  closest ??= ['streak', 'race', 'oracle', 'solo', 'rare'].find(k => !earned.includes(k));
+  const next = closest && badges[closest][1] + ' · ' + (progress[closest] ?? badges[closest][2]);
+  return { progress, next };
+}
+
+function scoreLine({ p, rank }) {
+  return [
+    p.hidden ? 'Место скрыто' : '№' + rank,
+    signed(p.all.points) + ' очк.',
+    'попаданий ' + p.all.hits + '/' + p.all.n,
+    ...(p.run > 1 ? ['🔥×' + p.run] : []),
+  ].join(' · ');
+}
+
+export function myScore(players, id, now) {
+  const profile = achievements(players, id, now);
+  const { p, earned } = profile;
+  const lines = [p?.all.n ? scoreLine(profile) : firstRound, 'Ачивки · ' + count(earned, badges)];
+  const { next } = goals(profile);
+  if (next) lines.push('Цель · ' + next);
+  return lines.join('\n').slice(0, 190);
 }
 
 // Only visible game results can be added to a public profile.
@@ -79,73 +132,68 @@ export function publicProfile(players, id, now, round) {
     pending.push(['🔮', asset + ' · ' + state]);
   }
   if (!p?.all.n) return pending.length ? pending : [['🔮', 'Первый прогноз · /quiz']];
-  const { rank, earned } = achievements(players, id, now);
-  const stats = [
-    ...(rank ? ['№' + rank] : []),
-    signed(p.all.points) + ' очк.',
-    'попаданий ' + p.all.hits + '/' + p.all.n,
-    ...(p.run > 1 ? ['🔥×' + p.run] : []),
-  ];
-  const lines = [['🏆', stats.join(' · ')]];
-  if (!rank) lines.push([null, 'Для рейтинга · ' + p.all.n + '/5 прогнозов']);
+  const profile = achievements(players, id, now);
+  const lines = [['🏆', scoreLine(profile)]];
   if (p.race?.n) lines.push(['🏁', 'Гонки · ' + p.race.hits + '/' + p.race.n]);
-  for (const key of earned) {
-    if (!Object.hasOwn(badges, key)) continue;
-    const [icon, title] = badges[key];
-    lines.push([icon, title]);
+  for (const key of profile.earned) {
+    const [icon, title, rule] = badges[key];
+    lines.push([icon, title + ' · ' + rule]);
   }
   return [...lines, ...pending];
 }
 
 export function card(players, id, now) {
-  const p = players[id];
-  const { rank, earned } = achievements(players, id, now);
-  const lines = [
-    'Твоя зачётка',
-    '',
-    signed(p?.all.points ?? 0) + ' очк. · попаданий ' + (p?.all.hits ?? 0) + '/' + (p?.all.n ?? 0),
-    ...(p?.race?.n ? ['Гонки · ' + p.race.hits + '/' + p.race.n] : []),
-    ...(p?.run > 1 ? ['🔥 Попаданий подряд — ' + p.run] : []),
-    ...(p?.news.n ? ['Архив квизов — ' + p.news.hits + ' из ' + p.news.n] : []),
-    p?.hidden
-      ? 'Место скрыто'
-      : rank
-        ? 'Место в топе — ' + rank
-        : 'До места в топе — ' + Math.max(0, 5 - (p?.all.n ?? 0)) + ' прогн.',
-    '',
-  ];
-  const icons = ['📕'];
-  if (!earned.length) lines.push('Первый значок — за верный прогноз в /quiz.');
+  const profile = achievements(players, id, now);
+  const { p, earned } = profile;
+  const { next } = goals(profile);
+  const lines = ['Прогнозы · ' + count(earned, badges) + ' ачивок'];
+  const icons = ['🎓'];
+  lines.push(p?.all.n ? scoreLine(profile) : firstRound);
+  if (p?.race?.n) lines.push('Гонки · ' + p.race.hits + '/' + p.race.n);
+  if (p?.news?.n) lines.push('Архив квизов · ' + p.news.hits + '/' + p.news.n);
+  if (next) lines.push('', 'Цель · ' + next);
+  if (earned.length) lines.push('');
   for (const k of earned) {
-    const [icon, title] = badges[k] ?? ['📕', 'Читал перед парой'];
+    const [icon, title, rule] = badges[k];
     icons[lines.length] = icon;
-    lines.push(title);
+    lines.push(title + ' · ' + rule);
   }
   return {
     text: lines.join('\n'),
     icons,
     rows: [
-      [button('Все ачивки', 'all'), button('За портфель', 'money')],
+      [button('Все ачивки', 'all'), investments],
       [button('Правила', 'rules'), { text: 'Меню', callback_data: 'home' }],
     ],
   };
 }
 
-export function collection(finance = false) {
-  const entries = Object.values(finance ? accountBadges : badges);
+export function collection(finance = false, players, id, now, earnedFinance) {
+  const catalog = finance ? accountBadges : badges;
+  const profile = !finance && id != null ? achievements(players, id, now) : null;
+  const earned = finance
+    ? Array.isArray(earnedFinance)
+      ? earnedFinance
+      : earnedFinance?.earned
+    : profile?.earned;
+  const progress = profile ? goals(profile).progress : {};
+  const heading = finance ? 'Ачивки за портфель' : 'Ачивки за прогнозы';
+  const lines = [heading + (earned ? ' · ' + count(earned, catalog) : ''), ''];
+  const icons = [finance ? '💎' : '🎓'];
+  for (const [k, [icon, title, rule]] of Object.entries(catalog)) {
+    icons[lines.length] = icon;
+    lines.push((earned?.includes(k) ? '✓ ' : '') + title + ' · ' + (progress[k] ?? rule));
+  }
   return {
-    text: [
-      finance ? 'Личные ачивки за счета' : 'Ачивки за прогнозы',
-      '',
-      ...entries.map(([, title, desc]) => title + ' · ' + desc),
-    ].join('\n'),
-    icons: ['🎓', null, ...entries.map(([icon]) => icon)],
-    rows: [finance ? [button('← За портфель', 'money')] : back],
+    text: lines.join('\n'),
+    icons,
+    rows: [finance ? [button('← Портфель', 'money')] : back],
   };
 }
 
 export function portfolio(data) {
-  const lines = [data?.shared ? 'За портфель · видно в /info' : 'За портфель · только тебе', ''];
+  const heading = 'Портфель' + (data?.earned ? ' · ' + count(data.earned, accountBadges) : '');
+  const lines = [heading + (data?.shared ? ' · видно в /info' : ' · только тебе'), ''];
   const icons = ['💎'];
   const rows = [];
   if (!data) lines.push('Подключить счета · /connect');
@@ -153,17 +201,17 @@ export function portfolio(data) {
     lines.push('Нет свежего расчёта. Проверь /status и обнови через /profit в личке.');
   else {
     for (const k of data.earned) {
-      const [icon, title] = accountBadges[k];
+      const [icon, title, rule] = accountBadges[k];
       icons[lines.length] = icon;
-      lines.push(title);
+      lines.push(title + ' · ' + rule);
     }
     if (!data.earned.length) lines.push('Пока нет значков.');
     if (data.partial) lines.push('Выплаты пока проверить не удалось.');
   }
   if (data?.shared) rows.push([button('Скрыть из /info', 'info-off')]);
   else if (data?.revision) rows.push([button('Показывать в /info…', 'info-on')]);
-  if (data?.earned?.length) rows[0].push(button('Поделиться одним', 'choose'));
-  rows.push([button('Условия', 'conditions'), ...back]);
+  if (data?.earned?.length && rows[0]) rows[0].push(button('Поделиться одним', 'choose'));
+  rows.push([button('Все ачивки', 'conditions'), forecasts]);
   return { text: lines.join('\n'), icons, rows };
 }
 
@@ -184,8 +232,8 @@ export const rules = {
   text: [
     'Правила',
     'Голос открытый. Выбор один, без замены.',
-    'Попадание +2 · промах −1 · пропуск 0. Место в /top после 5 прогнозов.',
-    'Голосуем 5 минут. Через минуту после закрытия берём стартовую цену. На графике в вопросе — прошлое движение.',
+    'Попадание +2 · промах −1 · пропуск 0. В /top попадаешь после первого результата. Корона у лидера общего топа с 5+ прогнозами.',
+    'На графике в вопросе — 30 минут истории цены. Через минуту после закрытия опроса стартует прогноз на 15 минут.',
     'Гонка — лучший результат в процентах. Пробой — первое закрытие минуты на уровне или за ним. Боковик включает границы.',
     'Мосбиржа отдаёт свечи с задержкой. Если нет данных или голоса не сошлись, раунд без очков.',
   ].join('\n\n'),
@@ -214,9 +262,9 @@ export function result(q, fact, stats) {
       text.push('+2 · ' + names.join(', '));
     }
     if (stats.highlight) {
-      const [icon, title] = badges[stats.highlight.k];
+      const [icon, title, rule] = badges[stats.highlight.k];
       icons[text.length] = icon;
-      text.push(stats.highlight.name + ' получает «' + title + '».');
+      text.push(stats.highlight.name + ' · «' + title + '» · ' + rule);
     }
   }
 
@@ -262,5 +310,9 @@ function roundTime(q, t) {
 }
 export function active(q, now) {
   if (now < q.close) return 'Голосование до ' + roundTime(q, q.close);
-  return now < q.check ? 'Итог после ' + roundTime(q, q.check) : 'Ждём данные';
+  return now < q.check
+    ? 'Итог после ' + roundTime(q, q.check)
+    : q.market === 'moex'
+      ? 'Ждём свечи Мосбиржи · до ' + roundTime(q, q.expires)
+      : 'Ждём данные';
 }

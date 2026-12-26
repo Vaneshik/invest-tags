@@ -308,14 +308,14 @@ test('global Telegram command hints and start menu actions are available without
   const f = fixture(t);
   for (const { command } of commands) await f.command('/' + command);
   await f.command('/start');
-  assert.equal(f.buttons()[0].web_app.url, 'https://example.test/app');
+  assert.equal(f.buttons().find(b => b.web_app).web_app.url, 'https://example.test/app');
   await f.click('guide');
   assert.match(f.last().text, /Только чтение/);
   await f.submit([A]);
   await f.click('home');
   assert.deepEqual(
     f.buttons().map(b => b.callback_data),
-    ['status', 'income', 'page:0', 'g:card']
+    ['g:top:all:0', 'g:card', 'status', 'page:0']
   );
   await f.click('status');
   assert.match(f.last().text, /М\+10.0%/);
@@ -600,7 +600,7 @@ test('profit hint is registered only for the configured chat', async () => {
   assert.deepEqual(calls[1].scope, { type: 'chat', chat_id: '-123' });
   assert.deepEqual(
     calls[1].commands.map(x => x.command),
-    ['info', 'profit', 'quiz', 'top']
+    ['info', 'profit', 'quiz', 'top', 'badges']
   );
 });
 test('only TWR reaches a public message and tag, while private status keeps all metrics', async t => {
@@ -743,7 +743,7 @@ test('private info shows the profile, calculation time and financial visibility 
   assert.match(f.last().text, /ачивки в группе · скрыты/);
   assert.deepEqual(
     f.buttons().map(b => b.callback_data),
-    ['g:card', 'g:money']
+    ['g:top:all:0', 'g:card', 'g:money', 'home']
   );
   assert.equal(f.reads.length, n);
   const before = f.messages.length;

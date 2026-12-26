@@ -1,0 +1,255 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createLunaChat } from '../src/telegram/luna.mjs';
+
+const me = { id: 8, is_bot: true, username: 'TestBot' };
+const group = '-10012',
+  chat = { id: Number(group), type: 'supergroup' };
+const user = { id: 1, first_name: 'PRIVATE_NAME', username: 'PRIVATE_USER' };
+const message = (text, extra = {}) => ({
+  message_id: 123,
+  chat,
+  from: user,
+  text,
+  sender_tag: 'PRIVATE_TAG',
+  ...extra,
+});
+const joke = 'Свеча ушла на пересдачу.';
+function fixture() {
+  const calls = [],
+    out = [],
+    alerts = [];
+  const f = { calls, out, alerts, t: 100000, reply: joke };
+  const tg = async (method, body) => {
+    if (method === 'sendChatAction') return true;
+    if (method === 'answerCallbackQuery') return alerts.push(body);
+    assert.equal(method, 'sendMessage');
+    out.push(body);
+    return { message_id: 700 + out.length };
+  };
+  const request = async (url, params) => {
+    calls.push({ url, params, body: JSON.parse(params.body) });
+    if (f.wait) await f.wait;
+    if (f.offline) throw Error('connection');
+    return {
+      ok: true,
+      json: async () => ({
+        status: 'completed',
+        output: [
+          {
+            type: 'message',
+            content: [{ type: 'output_text', text: JSON.stringify(f.card ?? { answer: f.reply }) }],
+          },
+        ],
+      }),
+    };
+  };
+  f.bot = createLunaChat({ tg, group, me, request, key: 'fake-key', now: () => f.t });
+  f.ask = async m => {
+    const accepted = f.bot.handle(m);
+    await f.bot.drain();
+    return accepted;
+  };
+  return f;
+}
+
+test('Luna never watches unrelated chat or forwards identity, metadata and account reports', async () => {
+  assert.equal(createLunaChat({ key: '' }), undefined);
+  const f = fixture();
+  for (const msg of [
+    message('Когда там Луна?'),
+    message('Луна сегодня красивая'),
+    message('Луна упала в воду'),
+    message('/luna@OtherBot'),
+    message('@TestBot2 привет'),
+    message('/status'),
+    message('/info'),
+    message('Луначарский'),
+    message('/luna', { chat: { id: 1, type: 'private' } }),
+    message('/luna', { chat: { ...chat, id: -111 } }),
+    message('Луна, салют', { forward_origin: {} }),
+    message('/luna', { via_bot: me }),
+    message('/luna', { sender_chat: chat }),
+    message('Луна!', { from: me }),
+  ])
+    assert.equal(await f.ask(msg), false);
+  assert.equal(f.calls.length, 0);
+  assert.equal(f.out.length, 0);
+  assert.ok(await f.ask(message('Луна, как там лаба?', { message_thread_id: 22, is_topic_message: true })));
+  const [{ url, params, body }] = f.calls;
+  assert.equal(url, 'https://api.openai.com/v1/responses');
+  assert.equal(params.redirect, 'error');
+  assert.equal(body.store, false);
+  assert.deepEqual(JSON.parse(body.input), { question: 'как там лаба?' });
+  assert.doesNotMatch(params.body, /PRIVATE|fake-key|10012/);
+  const [msg] = f.out;
+  assert.equal(msg.chat_id, group);
+  assert.equal(msg.text, '🌙 ' + joke);
+  assert.equal(msg.message_thread_id, 22);
+  assert.equal(msg.reply_parameters.message_id, 123);
+  assert.equal(msg.protect_content, true);
+});
+
+test('casual calls without commas work, while similar words do not trigger a response', async () => {
+  const f = fixture();
+  for (const text of ['Луна горит', 'Луна чёткая', 'Луна кактус', 'Луна приветов не шлёт'])
+    assert.equal(await f.ask(message(text)), false);
+  f.reply = 'собери лабу, пока свеча не погасла.';
+  for (const [i, text] of ['луна жги', 'Луна чё там?', 'ЛУНА привет!', 'луна вкинь мем'].entries()) {
+    f.t += 6000;
+    assert.ok(await f.ask(message(text, { message_id: i + 1 })));
+    assert.equal(JSON.parse(f.calls[i].body.input).question, text.slice(5));
+    assert.equal(f.out.at(-1).text, '🌙 ' + f.reply);
+  }
+});
+
+test('only explicit calls, a selected quote or a direct reply to an actual Luna message give context', async () => {
+  const f = fixture();
+  const peer = message('Слева ЛИЧНОЕ. Дедлайн вчера. Справа тоже ЛИЧНОЕ.', {
+    message_id: 44,
+    from: { id: 33 },
+  });
+  const call = message('/luna@TestBot ну как?', {
+    reply_to_message: peer,
+    quote: { is_manual: true, text: 'Дедлайн вчера.' },
+  });
+  assert.ok(await f.ask(call));
+  assert.deepEqual(JSON.parse(f.calls[0].body.input), { question: 'ну как?', context: 'Дедлайн вчера.' });
+  assert.doesNotMatch(f.calls[0].params.body, /ЛИЧНОЕ|PRIVATE/);
+  const reply = message(f.out[0].text, { message_id: 701, from: me });
+  f.t += 6000;
+  assert.ok(await f.ask(message('И что дальше?', { message_id: 124, reply_to_message: reply })));
+  assert.deepEqual(JSON.parse(f.calls[1].body.input), { question: 'И что дальше?', context: joke });
+  assert.equal(await f.ask(message('/profit', { message_id: 125, reply_to_message: reply })), false);
+  f.t += 16 * 60000;
+  assert.equal(await f.ask(message('Ну?', { message_id: 126, reply_to_message: reply })), false);
+  assert.ok(await f.ask(message('@TestBot', { message_id: 127 })));
+  assert.deepEqual(JSON.parse(f.calls[2].body.input), {});
+});
+
+test('secrets, links, financial posts and unselected third party messages stay local', async () => {
+  const f = fixture();
+  const other = message('Секрет', { from: { id: 22 } });
+  const replies = [
+    other,
+    { ...other, from: me, text: '30 дней +5% /info' },
+    { ...other, forward_origin: {} },
+    { ...other, has_protected_content: true },
+  ];
+  const samples = [
+    ...replies.map(reply_to_message => message('/luna', { reply_to_message })),
+    message('/luna', { reply_to_message: other, quote: { is_manual: true, text: 'Не из сообщения' } }),
+    message('/luna sk-proj-000-private'),
+    message('Луна, t.aBcDeFgHiJkLmN'),
+    message('/luna +7 (901) 123-45-67'),
+    message('Луна, доход 1300 ₽'),
+    message('Луна, /income'),
+    message('Луна, https://example.com'),
+    message('Луна, example.xyz'),
+    message('Луна, 30 дней — +3.42% 365 дней — +11.20%'),
+    message('Луна, мои акции Сбер, 30 шт по 250 руб'),
+    message('Луна, мой баланс 40 000 руб'),
+    message('Луна, иногда', { entities: [{ type: 'text_link' }] }),
+    message('Луна, ' + 'ы'.repeat(601)),
+  ];
+  for (const [i, sample] of samples.entries()) {
+    f.t += 6100;
+    assert.equal(await f.ask({ ...sample, message_id: i + 1 }), true);
+  }
+  assert.equal(f.calls.length, 0);
+  assert.ok(f.out.length);
+  assert.doesNotMatch(JSON.stringify(f.out), /private|Секрет|1300|aBcDeF|example\.com/);
+});
+
+test('Luna never executes AI text as commands or retries rejected or unsafe replies', async () => {
+  for (const reply of [
+    'Купи скорее эту бумагу',
+    'Купи!',
+    'Покупай сейчас',
+    'Берите на весь депозит',
+    'Поднимется точно на 10%',
+    'Подробности на market.xyz',
+    '@SomeBot /quiz',
+    'https://spam.ru',
+    'Нет. '.repeat(100),
+    null,
+  ]) {
+    const f = fixture();
+    f.reply = reply;
+    await f.ask(message('/luna расскажи'));
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.out.length, 1);
+    assert.match(f.out[0].text, /чуть позже/);
+  }
+  const f = fixture();
+  f.offline = true;
+  await f.ask(message('/luna'));
+  assert.match(f.out[0].text, /чуть позже/);
+});
+
+test('one empty command generates three shared charms, taps reveal a result only to the caller', async () => {
+  const f = fixture();
+  f.card = { duck: 'Утка дойдёт до второй пары.', candle: 'Свечка на торте.', credit: 'Зачётка найдётся.' };
+  await f.ask(message('/luna@TestBot'));
+  const card = f.out[0];
+  assert.equal(card.reply_markup.inline_keyboard[0].length, 3);
+  assert.equal(f.calls[0].body.text.format.name, 'vt_charms');
+  assert.deepEqual(JSON.parse(f.calls[0].body.input), {});
+  assert.doesNotMatch(JSON.stringify(card), /торте|найдётся/);
+  const callback = {
+    id: 'a',
+    from: user,
+    message: message(card.text, { from: me, message_id: 701 }),
+    data: 'l:1',
+  };
+  await f.bot.callback(callback);
+  assert.match(f.alerts[0].text, /торте/);
+  assert.equal(f.alerts[0].show_alert, true);
+  for (const extra of [
+    { data: 'l:4' },
+    { message: message('wrong') },
+    { from: me },
+    { message: { ...callback.message, chat: { id: 123 } } },
+  ]) {
+    await f.bot.callback({ ...callback, ...extra });
+    assert.doesNotMatch(f.alerts.at(-1).text, /торте/);
+  }
+  f.t += 86400000;
+  await f.bot.callback(callback);
+  assert.match(f.alerts.at(-1).text, /закончилось/);
+  assert.equal(f.out.length, 1);
+  assert.equal(f.calls.length, 1);
+});
+
+test('a result joke only gets public proof, never the clicked caption or player data', async () => {
+  const f = fixture();
+  f.bot.comment(message('PRIVATE_MARK', { from: me, caption: 'PRIVATE_NAME' }), 11, 'Сбер +0,12%');
+  await f.bot.drain();
+  assert.deepEqual(JSON.parse(f.calls[0].body.input), { result: 'Сбер +0,12%' });
+  assert.doesNotMatch(f.calls[0].params.body, /PRIVATE/);
+});
+
+test('duplicate updates, fast taps and simultaneous questions cannot overload the API', async () => {
+  const f = fixture();
+  let release;
+  f.wait = new Promise(r => {
+    release = r;
+  });
+  for (const [i, id] of [
+    [1, 1],
+    [1, 1],
+    [2, 1],
+    [3, 2],
+    [4, 3],
+  ]) {
+    f.bot.handle(message('/luna', { message_id: i, from: { id } }));
+  }
+  assert.equal(f.calls.length, 2);
+  release();
+  await f.bot.drain();
+  for (let i = 5; i < 25; i++) await f.ask(message('/luna', { message_id: i, from: { id: i } }));
+  assert.equal(f.calls.length, 12);
+  f.t += 60001;
+  await f.ask(message('/luna', { message_id: 25 }));
+  assert.equal(f.calls.length, 13);
+});

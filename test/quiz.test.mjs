@@ -60,6 +60,7 @@ function fixture(t) {
       f.limit = false;
       throw { status: 429 };
     }
+    if (op === 'sendMessage' || op === 'sendPhoto') return { message_id: 82 };
     if (op === 'sendPoll') {
       if (p instanceof FormData) {
         if (f.blockMedia) throw { status: 400 };
@@ -85,13 +86,14 @@ function fixture(t) {
       store: f.store,
       me,
       tg,
-      group,
+      group: f.group ?? group,
       emoji: new Map([
         ['🔮', '22'],
         ['📈', '25'],
         ['🦆', '34'],
       ]),
       now: () => f.time,
+      comment: f.comment,
       finance: {
         accountAwards: async () => {
           f.financeCalls++;
@@ -107,7 +109,7 @@ function fixture(t) {
       },
       questions: async () => ({
         chart: f.chart,
-        kind: 'rate',
+        kind: f.kind ?? 'rate',
         key: 'q' + f.polls,
         question: 'Куда ставка?',
         options: ['Вниз', 'Без изменений', 'Вверх'],
@@ -143,6 +145,107 @@ test('first active forecast appears before a player has points, without disclosi
   assert.deepEqual(f.app.publicProfile(1), []);
 });
 
+test('top, badge progress and direct links work in DMs without a portfolio. Group sees rules only', async t => {
+  const f = fixture(t);
+  await f.play();
+  await f.run(vote(1, 0));
+  await f.run(closed([1, 0, 0]));
+  await f.app.check();
+  for (const cmd of ['/top', '/start top']) {
+    await f.run(command(cmd, dm));
+    assert.match(f.last().text, /1\. Саша · \+2 · 1\/1/);
+    assert.equal(f.last().chat_id, 1);
+    assert.ok(
+      f
+        .last()
+        .reply_markup.inline_keyboard.flat()
+        .some(b => b.callback_data === 'g:card')
+    );
+  }
+  await f.click('top:month:0');
+  assert.equal(f.calls.at(-1).op, 'editMessageText');
+  assert.match(f.last().text, /30 дней/);
+  await f.click('all');
+  assert.match(f.last().text, /✓ Допуск к лабе/);
+  await f.run(command('/badges'));
+  assert.match(f.last().text, /Допуск к лабе/);
+  assert.doesNotMatch(f.last().text, /Саша|✓|Двойной плюс|Купонщик/);
+  assert.equal(f.last().reply_markup.inline_keyboard[0][1].url, 'https://t.me/TestBot?start=badges');
+  assert.equal(f.financeCalls, 0);
+  f.can = false;
+  await f.run(command('/start top', dm));
+  assert.doesNotMatch(f.last().text, /Саша/);
+  assert.match(f.last().text, /участникам/);
+});
+
+test('a private /quiz links to the group poll and never creates a round on its own', async t => {
+  const f = fixture(t);
+  f.group = '-1004455';
+  f.boot();
+  await f.run(command('/quiz', dm));
+  assert.equal(f.polls, 0);
+  assert.match(f.last().text, /в группе/);
+  await f.run(command('/quiz', { ...room, id: -1004455 }));
+  await f.run(command('/quiz', dm));
+  assert.equal(f.last().reply_markup.inline_keyboard[0][0].url, 'https://t.me/c/4455/81');
+  await f.run({
+    message: {
+      ...command('/quiz', { ...room, id: -1004455 }, 99).message,
+      is_topic_message: true,
+      message_thread_id: 17,
+    },
+  });
+  assert.equal(f.last().message_thread_id, 17);
+  assert.equal(f.last().reply_parameters, undefined);
+  assert.equal(f.last().reply_markup.inline_keyboard[0][0].url, 'https://t.me/c/4455/81');
+  assert.equal(f.polls, 1);
+  assert.equal(f.financeCalls, 0);
+});
+
+test('the result has a private score popup, one optional joke and a guarded replay', async t => {
+  const f = fixture(t);
+  const comments = [];
+  f.comment = (_m, _id, proof) => !f.busy && comments.push(proof);
+  f.kind = 'market';
+  f.boot();
+  await f.play();
+  await f.run(vote(1, 0));
+  await f.run(closed([1, 0, 0]));
+  await f.app.check();
+  assert.equal(comments.length, 0);
+  assert.deepEqual(
+    f.last().reply_markup.inline_keyboard[0].map(b => b.callback_data),
+    ['g:mine', 'g:roast:81', 'g:again:81']
+  );
+  const origin = { message: { from: me, chat: room, message_id: 82 } };
+  await f.click('mine', origin);
+  assert.equal(f.calls.at(-1).op, 'answerCallbackQuery');
+  assert.ok(f.last().show_alert);
+  assert.match(f.last().text, /№1/);
+  assert.doesNotMatch(f.last().text, /Саша|PRIVATE_MARK/);
+  await f.click('again:81');
+  await f.click('again:55', origin);
+  f.can = false;
+  await f.click('roast:81', origin);
+  await f.click('again:81', origin);
+  assert.equal(comments.length, 0);
+  assert.equal(f.polls, 1);
+  f.can = true;
+  f.busy = true;
+  await f.click('roast:81', origin);
+  assert.match(f.last().text, /занята/);
+  assert.ok(f.store.read().lastRound.proof);
+  f.busy = false;
+  await Promise.all([f.click('roast:81', origin), f.click('roast:81', origin)]);
+  assert.deepEqual(comments, ['Факт']);
+  f.boot();
+  await f.click('roast:81', origin);
+  assert.equal(comments.length, 1);
+  await Promise.all([f.click('again:81', origin), f.click('again:81', origin)]);
+  assert.equal(f.polls, 2);
+  assert.equal(f.financeCalls, 0);
+});
+
 test('stopPoll counts settle even when the automatic closed poll update never arrives', async t => {
   const f = fixture(t);
   await f.play();
@@ -163,6 +266,7 @@ test('a rate-limited result survives a restart and does not award twice', async 
   f.limit = true;
   await f.app.check();
   assert.equal(f.store.read().result.retries, 1);
+  assert.doesNotMatch(JSON.stringify(f.store.read().result), /Саша/);
   f.boot();
   f.time += 60001;
   await f.app.check();
@@ -482,7 +586,10 @@ test('chart goes in the poll, then the verified result photo, without player con
   assert.match(f.last().get('caption'), /Угадали 1 из 1/);
   assert.equal(f.last().get('photo'), 'attach://chart');
   const caption = f.last().get('caption');
-  assert.equal(f.last().get('reply_markup'), null);
+  assert.deepEqual(
+    JSON.parse(f.last().get('reply_markup')).inline_keyboard[0].map(b => b.callback_data),
+    ['g:mine', 'g:again:81']
+  );
   assert.doesNotMatch(caption, /за промах|\/quiz|\/top/i);
   const links = JSON.parse(f.last().get('caption_entities')).filter(e => e.type === 'text_link');
   assert.deepEqual(

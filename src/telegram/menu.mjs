@@ -1,19 +1,23 @@
 import { counts } from './messages.mjs';
 
+const quizDescription = '🔮 Прогноз на 15 минут';
+
 export const commands = [
   ['info', 'Мой профиль · доходность и ачивки'],
+  ['quiz', quizDescription],
+  ['top', '🏆 Топ прогнозов'],
+  ['badges', 'Ачивки и как их получить'],
   ['start', 'Главное меню'],
-  ['connect', 'Подключить счета'],
   ['profit', 'Обновить доходность'],
   ['status', 'Доходность и прибыль'],
   ['income', 'Купоны и дивиденды'],
-  ['badges', 'Зачётка'],
+  ['connect', 'Подключить счета'],
   ['tokens', 'Управление токенами'],
   ['help', 'Помощь'],
   ['disconnect', 'Отключить все счета и удалить историю'],
 ].map(([command, description]) => ({ command, description }));
 
-export async function registerMenu(tg, chatId, withNews = false) {
+export async function registerMenu(tg, chatId, withNews = false, withLuna = false) {
   const extra = withNews ? [{ command: 'news', description: '🦆 Новости за сутки' }] : [];
   const menus = [{ scope: { type: 'all_private_chats' }, commands: [...commands, ...extra] }];
   if (chatId)
@@ -22,9 +26,11 @@ export async function registerMenu(tg, chatId, withNews = false) {
       commands: [
         { command: 'info', description: 'Мой профиль · доходность и ачивки' },
         { command: 'profit', description: 'Обновить и показать доходность' },
-        { command: 'quiz', description: '🔮 Прогноз' },
-        { command: 'top', description: '🏆 Рейтинг' },
+        { command: 'quiz', description: quizDescription },
+        { command: 'top', description: '🏆 Топ прогнозов' },
+        { command: 'badges', description: 'Ачивки и условия' },
         ...extra,
+        ...(withLuna ? [{ command: 'luna', description: 'Позвать Луну · вопрос или реплай' }] : []),
       ],
     });
   for (const menu of menus) await tg('setMyCommands', menu);
@@ -64,14 +70,29 @@ export const homeRow = [button('Меню', 'home')];
 export const reports = [button('Доходность', 'status'), button('Выплаты', 'income')];
 export const guide = [button('Где взять токен?', 'guide')];
 export const back = [homeRow];
-const achievements = button('Зачётка', 'g:card');
+export const gameRow = [button('Топ', 'g:top:all:0'), button('Ачивки', 'g:card')];
+export const connectButton = button('Подключить счета', 'add');
+
+export function gameLinks(username) {
+  const url = 'https://t.me/' + username + '?start=';
+  return [
+    { text: 'Топ', url: url + 'top' },
+    { text: 'Мои ачивки', url: url + 'badges' },
+  ];
+}
 
 export function home(data) {
+  const game = '/quiz — прогноз на 15 минут';
   if (!data || data.removing)
     return {
       icon: '🦆',
-      text: 'VT GAMBLING\nПрогнозы в группе — /quiz. Для тега с доходностью подключи Т‑Инвестиции.\n\nТокен только для чтения. Не отправляй его в чат.',
-      keyboard: [[button('Подключить счета', 'add')], [achievements, button('Помощь', 'help')]],
+      text: [
+        'VT GAMBLING',
+        game + '. Играй в группе без брокерского счёта.',
+        '',
+        'Для тега с доходностью подключи Т‑Инвестиции. Токен «Только чтение» вводи в мини-приложении.',
+      ].join('\n'),
+      keyboard: [gameRow, [connectButton, button('Помощь', 'help')]],
     };
   const n = counts(data);
   const state = data.paused
@@ -83,29 +104,43 @@ export function home(data) {
         : data.published || 'Тег пока не установлен';
   return {
     icon: '🦆',
-    text: [state, 'Счетов — ' + n.count + ' · токенов — ' + n.tokenCount].join('\n'),
-    keyboard: [reports, [button('Токены', 'page:0'), achievements]],
+    text: [
+      'VT GAMBLING · /info',
+      game,
+      '',
+      state,
+      'Счетов — ' + n.count + ' · токенов — ' + n.tokenCount,
+    ].join('\n'),
+    keyboard: [gameRow, [reports[0], button('Токены', 'page:0')]],
+  };
+}
+
+export function help(withLuna, withNews) {
+  return {
+    text: [
+      '/quiz — прогноз в группе на 15 минут',
+      '/top — рейтинг прогнозов',
+      '/badges — ачивки и условия',
+      '/info — мой профиль',
+      ...(withNews ? ['/news — новости рынка за сутки'] : []),
+      ...(withLuna
+        ? [
+            'В группе /luna — гадание. «Луна, …» — вопрос. В ИИ уйдут вопрос и цитата. В чужом сообщении сначала выдели фрагмент.',
+          ]
+        : []),
+      '',
+      'Портфель',
+      '/profit — обновить проценты и тег',
+      '/status — прибыль в рублях · /income — выплаты',
+      '/connect — подключить счета',
+      '/tokens — заменить или убрать токен',
+      '/disconnect — удалить все счета и историю',
+    ].join('\n'),
+    keyboard: [guide, [button('Расчёт', 'method'), button('Доступ', 'privacy'), ...homeRow]],
   };
 }
 
 export const guides = {
-  help: {
-    text: [
-      'В группе',
-      '/quiz — прогноз · /top — рейтинг',
-      '/info — мои проценты и игровые ачивки',
-      '/profit — обновить проценты и тег',
-      '',
-      'В личке',
-      '/info — мой профиль и видимость ачивок',
-      '/badges — зачётка и правила игры',
-      '/status — доходность и прибыль',
-      '/income — купоны и дивиденды',
-      '/tokens — добавить или заменить токен',
-      '/disconnect — удалить счета и историю',
-    ].join('\n'),
-    keyboard: [guide, [button('Расчёт', 'method'), button('Доступ', 'privacy'), ...homeRow]],
-  },
   guide: {
     text: [
       'Как получить токен',
@@ -140,7 +175,7 @@ export const guides = {
       'Доступ к данным',
       '',
       'Токены хранятся зашифрованными. Оператор сервера технически может прочитать их и ваш портфель. Подключайтесь, только если доверяете ему.',
-      'Суммы видны только в личке. В группе видны проценты. Финансовые значки в /info можно включить в /badges → «За портфель».',
+      'Суммы видны только в личке. В группе видны проценты. Показ ачивок за портфель настраивается в личном /info.',
       '',
       'Чтобы удалить один токен, откройте /tokens. Для удаления всех подключений и истории используйте /disconnect. Затем отзовите токены в банке.',
     ].join('\n'),

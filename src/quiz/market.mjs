@@ -2,6 +2,8 @@ import { randomInt } from 'node:crypto';
 import { moexCandles } from '../transport.mjs';
 
 const MIN = 60000;
+const PREVIEW = 30;
+const FORECAST = 15;
 const moscow = t => new Date(t + 180 * MIN).toISOString().slice(0, 19).replace('T', ' ');
 const clock = t => moscow(t).slice(11, 16);
 const names = {
@@ -94,11 +96,7 @@ async function series(market, symbols, start, end, read) {
   );
 }
 
-function history(tapes, market, result = false, bps) {
-  const common = [...tapes[0].rows.keys()].filter(t => tapes.every(s => s.rows.has(t)));
-  if (common.length < 2) return;
-  const start = Math.min(...common),
-    end = Math.max(...common) + MIN;
+function history(tapes, market, start, end, result = false, bps) {
   const lines = tapes.map(({ ticker, rows }) => {
     const base = rows.get(start).open;
     const pct = value => (Number(value - base) / Number(base)) * 100;
@@ -121,19 +119,29 @@ function history(tapes, market, result = false, bps) {
         );
     }
     const line = { ticker, points, price: Number(rows.get(end - MIN).close) / 1e8 };
-    if (bars.length && bars.every((bar, i) => bar || points[i + 1] === null)) {
-      line.bars = bars;
-      line.currency = market === 'moex' ? 'RUB' : 'USDT';
-    }
+    if (tapes.length === 1) line.currency = market === 'moex' ? 'RUB' : 'USDT';
+    if (bars.length && bars.every((bar, i) => bar || points[i + 1] === null)) line.bars = bars;
     return line;
   });
   return { lines, start, end, result, limit: bps ? bps / 100 : 0 };
 }
 
+// Align all racers to the same 30 minutes. Use the freshest completed window
+// with traded endpoints. Missing minutes inside it stay blank, even overnight.
+function preview(tapes, market, last, delay) {
+  for (let t = last - MIN; t >= last - delay * MIN; t -= MIN) {
+    const end = t + MIN;
+    const start = end - PREVIEW * MIN;
+    if (!tapes.every(({ rows }) => rows.has(start) && rows.has(t))) continue;
+    if (tapes.some(({ rows }) => [...rows.keys()].filter(k => k >= start && k < end).length < 5)) continue;
+    return history(tapes, market, start, end);
+  }
+}
+
 export async function marketRound(now, used, read = download, pick = randomInt) {
   const close = Math.ceil(now / MIN) * MIN + 5 * MIN;
   const start = close + MIN,
-    end = start + 30 * MIN;
+    end = start + FORECAST * MIN;
   const from = clock(start),
     to = clock(end);
   const session = (from >= '10:00' && to <= '18:35') || (from >= '19:10' && to <= '23:40');
@@ -155,11 +163,10 @@ export async function marketRound(now, used, read = download, pick = randomInt) 
     const last = Math.floor(now / MIN) * MIN;
     let chart;
     try {
-      const tapes = await series(market, symbols, last - 45 * MIN, last, read);
-      const freshness = last - (stock ? 22 : 3) * MIN;
-      if (tapes.some(({ rows }) => rows.size < 5 || Math.max(...rows.keys()) < freshness)) continue;
-      chart = history(tapes, market);
-      if (!chart || chart.end < freshness || chart.end - chart.start < 5 * MIN) continue;
+      const delay = stock ? 22 : 3;
+      const tapes = await series(market, symbols, last - (PREVIEW + delay) * MIN, last, read);
+      chart = preview(tapes, market, last, delay);
+      if (!chart) continue;
     } catch {
       continue;
     }
@@ -176,29 +183,39 @@ export async function marketRound(now, used, read = download, pick = randomInt) 
       end,
       close,
       chart,
-      check: end + (stock ? 16 * MIN : 10000),
+      // Check as soon as the last minute has closed. Missing candles are
+      // retried by the game loop, never replaced with an earlier price.
+      check: end + 10000,
       expires: end + (stock ? 40 : 15) * MIN,
-      note: venue[market] + ' · ' + from + '–' + to + ' МСК',
+      note:
+        'Голосуем до ' +
+        clock(close) +
+        ' · Прогноз ' +
+        from +
+        '–' +
+        to +
+        ' МСК · ' +
+        venue[market] +
+        (stock ? ' с задержкой' : ''),
     };
     if (mode === 'race')
       return {
         ...base,
-        question: 'Кто выиграет гонку за 30 минут?',
+        question: 'Гонка на ' + FORECAST + ' минут · кто впереди по %?',
         options: symbols.map(x => names[x]),
-        note: base.note + ' · по изменению в %',
       };
     if (mode === 'touch')
       return {
         ...base,
         bps,
-        question: asset + ' · Какой уровень возьмём первым?',
+        question: asset + ' · Какой уровень возьмём первым за ' + FORECAST + ' минут?',
         options: ['−' + limit, 'Ни один', '+' + limit],
-        note: base.note + ' · по закрытию свечи 1 мин',
+        note: base.note + ' · по закрытию минуты',
       };
     return {
       ...base,
       bps,
-      question: asset + ' через 30 минут?',
+      question: asset + ' · куда за ' + FORECAST + ' минут?',
       options: ['Вниз', 'Боковик ±' + limit, 'Вверх'],
     };
   }
@@ -221,7 +238,7 @@ export async function marketResult(q, now, read = download) {
     returns.push({ ticker, open, close });
   }
   const sources = tapes.map(t => ({ text: t.ticker, url: t.url }));
-  const chart = history(tapes, q.market, true, q.bps);
+  const chart = history(tapes, q.market, q.start, q.end, true, q.bps);
   const proof = returns.map(r => names[r.ticker] + ' ' + change(r.open, r.close)).join('  ·  ');
   if (q.mode === 'race') {
     // Compare exact ratios before rounding anything for Telegram.

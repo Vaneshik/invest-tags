@@ -1,3 +1,5 @@
+import { askLuna } from '../luna.mjs';
+
 // Both stages accept public news fields only, never raw feeds or Telegram updates.
 export async function ask(items, key, request, name, instructions, schema, maxTokens, texts) {
   const input = items.map(({ source, title, time }, id) => ({
@@ -8,26 +10,16 @@ export async function ask(items, key, request, name, instructions, schema, maxTo
     article: texts?.[id]?.article,
     excerpt: texts?.[id]?.excerpt,
   }));
-  const response = await request('https://api.openai.com/v1/responses', {
-    method: 'POST',
-    redirect: 'error',
-    signal: AbortSignal.timeout(texts ? 60000 : 30000),
-    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
-    body: JSON.stringify({
-      model: 'gpt-6-luna',
-      store: false,
-      reasoning: { effort: 'none' },
-      max_output_tokens: maxTokens,
-      instructions,
-      input: JSON.stringify(input),
-      text: { format: { type: 'json_schema', name, strict: true, schema } },
-    }),
+  return askLuna({
+    input,
+    key,
+    request,
+    name,
+    instructions,
+    schema,
+    maxTokens,
+    timeout: texts ? 60000 : 30000,
   });
-  if (!response.ok) throw new Error('News unavailable');
-  const data = await response.json();
-  const part = data.output?.find(x => x.type === 'message')?.content?.[0];
-  if (data.status !== 'completed' || part?.type !== 'output_text') throw new Error('Incomplete news');
-  return JSON.parse(part.text);
 }
 
 const rubric = [
